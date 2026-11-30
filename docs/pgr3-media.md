@@ -37,6 +37,23 @@ The radio is 202 WMA files and the front end's music 7 MP3 files, all played as 
 
 An Opus stand-in for WMA would be a new kind (the base has none): the player would read `NAME.wma.x` when present.
 
+## LZ4 packing: measured, no gain (2026-12-01)
+
+`tools/lz4b_pack.py pack --level 9 --block 262144` (the installer's LZ4 HC 9 in 256 KB blocks) on samples, written to
+out/ and deleted:
+
+| File | Size | Packed | Of the original |
+|---|---|---|---|
+| `Game\Areas\Garage_01_sunny.stream2` | 32.2 MB | 31.9 MB | 99.3 % |
+| `Game\Areas\Nurburgring_game.pak` | 49.8 MB | 48.6 MB | 97.5 % |
+| `W12.pak_hrd` | 2.17 MB | 2.14 MB | 99.0 % |
+
+The game's data is compressed already: by the guide's 95 % rule none of it is packed. What would make the game
+smaller is re-encoding: the Bink movies to H.265 (about -420 MB, blur-nx's and kameo-nx's path: a hook on the game's
+own Bink decoder, this game's Bink version to check) and the music to Opus (about -300 to -400 MB for the WMA radio,
+-35 MB for the MP3: the player is the port's own now, so an `NAME.opus` beside `NAME.wma` read by it would be the
+simplest stand-in; the SDK's FFmpeg has no Opus decoder, libopus is in the base for .xmo).
+
 ## Not done yet
 
 No file was re-encoded or packed: the PC and Switch runs come first. Free disk on D: was 9.4 GB on 2026-12-01 03:40

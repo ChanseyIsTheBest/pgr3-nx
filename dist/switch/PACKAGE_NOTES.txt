@@ -1,0 +1,32 @@
+pgr3-nx package notes (2026-12-01)
+==================================
+
+Build
+-----
+- The everyday Switch build (tools/build_switch.bat, app/out/switch): every shader built in (312 of 313), no LTO, no
+  PGO, the machine copies in place (858 of 860; two left as generated code after the PC verify: a NaN's sign).
+- fp_sign_ops OFF (the game rounds up / down), CG-13's one flush mode ON (the base's Switch default; its census met
+  denormals in one unclassified getter: your decision, docs/pgr3-near-exact.md).
+- deko3d_shaders.bin: the DKSH cache made from the Ryujinx runs' pipeline lists (the front end, the garage, the
+  showroom, Geometry Wars) and their run-time variants.
+
+Tested
+------
+- PC (Vulkan): the logos, the intro, the front end, the garage, London street races, the music (WMA radio, MP3 front
+  end), Geometry Wars from the cabinet and back (the PC's relaunch is a new process).
+- Ryujinx: the front end, the 3D garage, the showroom and the first car, the music, Geometry Wars (started with a
+  relaunch_title.txt naming gw.xex). Races were not reached in the emulator (its 3D runs at 4-6 fps there).
+- Not run on a console. The cabinet's relaunch on the Switch is the homebrew loader's next load (port 205's path),
+  which Ryujinx does not have: a console test.
+
+Before a console run
+--------------------
+- Put deko3d_shaders.bin beside the NRO (a first run without it compiles shader variants while it draws).
+- The game files: the extracted disc in game_root/, with title update 5's default.xexp and gw.xexp beside the .xex
+  files.
+- Logs: logs/ beside the NRO (renut_*.log), rex_profile.log for a CPU profile (switch_profile_stacks).
+
+Known differences
+-----------------
+- The sun glare's occlusion is not measured (the occlusion queries answer "1 sample").
+- One pixel shader (ps_807A8326331013D0, never seen drawn) is not in the shader package.
