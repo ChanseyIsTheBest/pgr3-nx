@@ -1,1 +1,1 @@
-# katamari-nx: indirect call promotions (none until a PC census of this game)
+# pgr3-nx: indirect call promotions (none until a PC census of this game)
