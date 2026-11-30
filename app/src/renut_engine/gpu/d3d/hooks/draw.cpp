@@ -802,6 +802,11 @@ BANJO_RENUT_UNHOOKED_HOOK_RAW(unlinked_824F0150) {  // rr6-nx: not in this XDK; 
 }
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(unlinked_82237FE8, D3DDevice_BeginExport_hook);  // D3DDevice_BeginExport  // rr6-nx: not hooked in this XDK; Katamari 82237FE8
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(unlinked_82237D80, D3DDevice_EndExport_hook);  // D3DDevice_EndExport  // rr6-nx: not hooked in this XDK; Katamari 82237D80
+// pgr3-nx (2026-12-01): gw.xex links D3DDevice_Present (sub_82032CF8: its frame end, 3 sites; default.xex swaps its own
+// front buffer): unhooked it read the 2099 device's automatic back and front buffers (+0x3678 / +0x367C, Katamari's
+// fields in Renut's device) and rendered into garbage ("its header reads 2x31746"). Renut's Present, on the automatic
+// buffers its CreateDevice made from gw's presentation parameters.
+BANJO_RENUT_HOOK(sub_82032CF8, D3DDevice_Present_hook);  // D3DDevice_Present  // pgr3-nx gw: gw.xex only
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8225A008, D3DDevice_Present_hook);  // D3DDevice_Present  // rr6-nx: Zuma pair of sub_821221C0; 1 site; Katamari 824E9428  // pgr3-nx: not linked in this game (RR6 sub_8225A008)
 BANJO_RENUT_HOOK(sub_823CA578, Rr6SetVertexShader);  // D3DDevice_SetVertexShader  // rr6-nx: Zuma pair of sub_82124A50; 58 sites; keeps a reference; Katamari 824D4930  // pgr3-nx: RR6 sub_8224EC38 (addrmask)
 BANJO_RENUT_HOOK(sub_82033860, Rr6SetVertexShader);  // pgr3-nx gw: gw.xex's twin of sub_823CA578

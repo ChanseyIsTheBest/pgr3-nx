@@ -695,6 +695,24 @@ u32 Pgr3QueryGetData_hook(u32 /*query*/, u32 data, u32 size, u32 /*flags*/) {
   return 0;
 }
 
+// pgr3-nx (2026-12-01): gw.xex's game code calls two of XDK 2099's primary-ring writers (default.xex's game does not):
+// sub_82037480(device, dwords, count) copies raw packets into the ring D3D keeps at the 2099 device's +0x368C (mask
+// +0x3690, write index +0x28CC) and sub_82037AC0(device, segments, count) writes INDIRECT_BUFFER packets there and
+// stores the write pointer into the GPU (CP_RB_WPTR, 0x7FC80714). Renut has no hardware ring, and +0x28CC is its
+// viewport's X scale: both do nothing here.
+void Pgr3PrimaryRingWrite_hook(u32 /*device*/, u32 /*data*/, u32 /*count*/) {}
+// pgr3-nx (2026-12-01): gw.xex's reset of its display, sub_82040BB0(device, mode): presentation parameters made from
+// the mode (sub_8203EE30), then sub_82040B38 stores them, sets the 2099 flag byte +0x28C2 bit 0x40 (Renut's window
+// offset, as default.xex's Reset did) and remakes D3D's frame buffers (sub_8203EEA8): 2099-layout surface headers in
+// the game's heap, bound as render target 0, which Renut read as 16x64 (every draw of the game went there). Renut's
+// automatic buffers, made at CreateDevice, stay; S_OK.
+u32 Pgr3GwReset_hook(u32 device_va, u32 mode) {
+  static std::atomic<uint32_t> calls{0};
+  if (calls.fetch_add(1, std::memory_order_relaxed) < 4)
+    RGPU_INFO("[pgr3 gw] display reset (sub_82040BB0): device {:08X}, mode {}: nothing to do here", device_va, mode);
+  return 0;
+}
+
 // PRING CDevice::BeginRingManual() [0x82A6DD88]
 u32 BeginRingManual_hook(u32 device_va) {
   const native::Device d = native::DeviceAt(device_va);
@@ -1542,6 +1560,9 @@ BANJO_RENUT_HOOK(sub_823D8BE0, Pgr3BeginZPass_hook);  // D3DDevice_BeginZPass  /
 BANJO_RENUT_HOOK(sub_823D8D70, Pgr3EndZPass_hook);  // D3DDevice_EndZPass  // pgr3-nx
 BANJO_RENUT_HOOK(sub_823D6100, Pgr3QueryIssue_hook);  // D3DQuery_Issue  // pgr3-nx
 BANJO_RENUT_HOOK(sub_823D6288, Pgr3QueryGetData_hook);  // D3DQuery_GetData  // pgr3-nx
+BANJO_RENUT_HOOK(sub_82037480, Pgr3PrimaryRingWrite_hook);  // pgr3-nx gw: the primary ring's raw packets (above)
+BANJO_RENUT_HOOK(sub_82040BB0, Pgr3GwReset_hook);  // pgr3-nx gw: its display reset (above)
+BANJO_RENUT_HOOK(sub_82037AC0, Pgr3PrimaryRingWrite_hook);  // pgr3-nx gw: the primary ring's segments and CP_RB_WPTR (above)
 BANJO_RENUT_HOOK(sub_823D13B8, BeginRingBig_hook);  // D3D_CDevice_BeginRingBig  // pgr3-nx: RR6 sub_8225B7C0 (struct)
 BANJO_RENUT_HOOK(sub_820387E0, BeginRingBig_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D13B8
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8255A200, BeginRingManual_hook);  // D3D_CDevice_BeginRingManual  // rr6-nx: not hooked in this XDK; Katamari 8255A200

@@ -25,6 +25,15 @@ fp_copy_forwarding = true
 div_inline = true
 fp_moves_modeless = true
 
+# setjmp / longjmp (2026-12-01, by default.xex's shapes): setjmp 0x82099520 checks a hook word (`lis r4,-32241;
+# lwz r0,31624(r4); bnectr`), then saves f14-f31 and the registers into the buffer at r3 (`stfd f14,0(r3)` ...);
+# longjmp 0x820992F0 (`mr r6,r4` ... `mr r7,r3` ... `lfd f14,0(r7)`). Without them the first run stopped on a call to 0:
+# D3DX's image loader (sub_82048C10) tries each decoder in turn, libjpeg's (sub_820470D8, setjmp at 0x82047128) met no
+# JPEG and longjmped, which could not return to its setjmp: the marker reader went on with the buffer's r31 (0) and
+# called a null error handler.
+setjmp_address = 0x82099520
+longjmp_address = 0x820992F0
+
 [functions]
 # The same XDK library code as default.xex's 0x824131F0: a function reached only by a this-adjusting thunk's tail
 # jump (0x8207A780: `addi r3,r3,4; b 0x82075140`), right after its neighbour's tail branch.

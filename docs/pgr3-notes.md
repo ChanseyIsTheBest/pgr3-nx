@@ -186,7 +186,8 @@ The music: `XMPPlayTitlePlaylist` (the radio, WMA through the XMP library's XMsg
 - gw.xex reads the launch data at its start (`sub_820C9520`: `XamLoaderGetLaunchData`); to quit it sets two bytes of
   launch data, "GW" (`0x82014884`, `sub_820BE5B8` / `sub_820BE6E8`), and launches `GAME:\default.xex` (`sub_820295C0`;
   the string at `0x82014890`). Its `xstart` ends in `XamLoaderTerminateTitle`.
-- PGR3 at its start reads the launch data back (the garage).
+- default.xex imports no `XamLoaderGetLaunchData`: after Geometry Wars it starts afresh (logos, intro, title); the
+  cabinet saved its progress before the launch. (An earlier note here said it reads the launch data back: wrong.)
 
 **How the port runs both (one program):**
 
@@ -218,3 +219,27 @@ The music: `XMPPlayTitlePlaylist` (the radio, WMA through the XMP library's XMsg
   (`0x820016D8`) and format table (`0x82001460`, the same bytes), the VdGlobalDevice import slot (`0x82000514`), the
   build qword (`0x820E0880`), and the 8 XDK functions the hooks call (`sub_82094AB0` GetCurrentThreadId, ...).
 - gw.xex's image holds 4 shader containers (1 vertex, 3 pixel), added to the dump.
+
+**Where Geometry Wars stands (2026-12-01 03:35): it boots, runs at 60 fps and draws, but its main pass goes to the wrong
+surface; the cabinet fails safely.** The PC runs (`--pgr3_title=gw`), each fix with the run that showed it:
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `[FATAL] Call to ... 0x00000000` at start (lr `0x8205BF94`) | D3DX's image loader (`sub_82048C10`) tries each decoder in turn; libjpeg's (`sub_820470D8`, its setjmp at `0x82047128`) met no JPEG and longjmped, which cannot return to its setjmp unless the generator knows them: the marker reader went on with the buffer's r31 (0) and called a null error handler (host backtrace: `tools/lldb_trap.ps1` + llvm-symbolizer) | `gw_config.toml`: `setjmp_address = 0x82099520`, `longjmp_address = 0x820992F0` (default.xex's shapes) |
+| No frame presented | gw.xex links `D3DDevice_Present` (`sub_82032CF8`), unhooked: it read the 2099 device's automatic buffers (+0x3678 / +0x367C) | bound to Renut's Present; `D3DDevice_GetTexture` (`sub_82030368`) to the game's own objects (`Rr6GetTexture`) |
+| Black frames, no blending ("blend 00010001" on every draw) | `D3DDevice_SetBlendState` (`sub_820305A0`, the 2099 layout's +0x2D78) | `native::SetBlendState` (a D3DBLENDSTATE is RB_BLENDCONTROL's word) |
+| The primary ring written from game code | `sub_82037480` (raw packets) and `sub_82037AC0` (INDIRECT_BUFFER + CP_RB_WPTR), indexed by +0x28CC (Renut's viewport X scale) | no-ops; gw's display reset `sub_82040BB0` (the 2099 frame-buffer remake, the +0x28C2 bit 0x40 again) a no-op too (not reached in these runs) |
+| **Open:** the game's draws (92,048 vertices a frame in the attract mode) go to a 16x64 target, black on screen | its render target 0 is `0x40002640`, a surface header in physical memory that Renut's RR6 adapter reads with XDK 2135's layout (`[rr6] surface 40002640 not from CreateSurface: 16x64 format 18280086`); which 2099 function builds it is not found yet (not Reset, not CreateVertexBuffer `sub_820315A0`) | next: log the SetRenderTarget caller and the header's words, then teach `Rr6ShadowSurface` XDK 2099's surface header or hook its creator |
+
+**The cabinet until then (`src/pgr3_title.cpp`):** a relaunch into gw.xex starts the game again instead (the log's
+"[pgr3] starting Project Gotham Racing 3 (default.xex) (relaunch_title.txt: 'gw.xex'; Geometry Wars is not ready in
+this build ...)"), as the console does after a game of Geometry Wars, and removes the launch data left for gw.xex.
+`--pgr3_geometry_wars=true` on the command line runs it (a test switch; the choice is made before the tomls are read).
+Checked on the PC with a `relaunch_title.txt` naming gw.xex: PGR3 started, its logos and front end as usual.
+
+**The single-executable assumptions this met in the base:** one `PPCImageConfig` / `PPCFuncMappings` and one `xstart`
+per program (the generator's names: gw's tree renamed); one image address range (the two do not overlap, so both
+trees' functions register in one table: the running one's only); the XEX path given at start (`OnLoadXexImage`);
+port 205's relaunch only for the executable's own name (`xam_relaunch_titles`); every Renut hook bound to one
+address (each gets a twin); the data hooks read from the image (state tables, caps, imports) as constants (a choice on
+the running executable).

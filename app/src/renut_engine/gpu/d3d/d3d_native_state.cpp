@@ -2037,4 +2037,16 @@ void TrackDeviceTouches(u32 va) {
   // No slot left: the device marks its threads' sinks and is compared whole.
 }
 
+// pgr3-nx (2026-12-01): XDK 2099's D3DDevice_SetBlendState(device, render target index, D3DBLENDSTATE) (gw.xex's
+// sub_820305A0; default.xex links none): the state's bit fields are RB_BLENDCONTROL's (source 0-4, operation 5-7,
+// destination 8-12, the alpha ones from 16), so it is that target's blend control word, marked as the render-state
+// setters mark theirs.
+void SetBlendState(Device d, u32 index, u32 state) {
+  if (!d)
+    return;
+  static constexpr u32 kTargets[4] = {off::BlendControl0, off::BlendControl1, off::BlendControl2, off::BlendControl3};
+  d.SetW(kTargets[index & 3], state);
+  d.Dirty(kPendingStates, 0x400 | 4 | 2 | 1);
+}
+
 }  // namespace renut::gpu::native

@@ -512,6 +512,7 @@ void SetViewport(Device device, float x, float y, float width, float height, flo
                  float max_z);
 void SetViewport(Device device, u32 viewport_va);  // D3DVIEWPORT9*
 void SetScissorRect(Device device, i32 left, i32 top, i32 right, i32 bottom);
+void SetBlendState(Device device, u32 index, u32 state);  // pgr3-nx: XDK 2099's SetBlendState (gw.xex)
 void SetRenderTarget(Device device, u32 index, u32 surface);
 void SetDepthStencilSurface(Device device, u32 surface);
 void SetSurfaceInfo(Device device, u32 surface);

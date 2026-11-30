@@ -37,17 +37,29 @@ std::string RelaunchTitleFile() {
   return (rex::filesystem::GetExecutableFolder() / "relaunch_title.txt").string();
 }
 
-bool CommandLineAsksForGeometryWars() {
+bool CommandLineHas(const char* text) {
 #if defined(_WIN32)
   const char* line = GetCommandLineA();
-  return line && std::strstr(line, "--pgr3_title=gw");
+  return line && std::strstr(line, text);
 #elif defined(__SWITCH__)
   for (int i = 1; i < __system_argc; ++i)
-    if (__system_argv[i] && std::strstr(__system_argv[i], "--pgr3_title=gw")) return true;
+    if (__system_argv[i] && std::strstr(__system_argv[i], text)) return true;
   return false;
 #else
   return false;
 #endif
+}
+
+bool CommandLineAsksForGeometryWars() {
+  return CommandLineHas("--pgr3_title=gw");
+}
+
+// pgr3-nx (2026-12-01): whether the arcade cabinet's launch of gw.xex runs it. Until Geometry Wars draws right here
+// (docs/pgr3-notes.md, "Geometry Wars"), it does not: the cabinet comes straight back to the garage. On with
+// --pgr3_geometry_wars=true on the command line (the cvar below says the same; this choice is made before the tomls
+// are read, so the command line is what counts).
+bool GeometryWarsReady() {
+  return CommandLineHas("--pgr3_geometry_wars=true") || CommandLineHas("--pgr3_geometry_wars=1");
 }
 
 Title Decide() {
@@ -69,6 +81,15 @@ Title Decide() {
     for (auto& c : s) c = char(std::tolower(unsigned(c)));
     if (s.find("gw.xex") != std::string::npos) title = Title::kGeometryWars;
     why = "relaunch_title.txt: '" + s + "'";
+    if (title == Title::kGeometryWars && !GeometryWarsReady()) {
+      // The fail-safe: the game again, as when gw.xex's player quits (sub_820BE5B8: XamLoaderSetLaunchData("GW", 2),
+      // then GAME:\default.xex). default.xex imports no XamLoaderGetLaunchData: it starts afresh (logos, intro), and
+      // the cabinet saved its progress before the launch (sub_823750B8). The launch data PGR3 left for gw.xex
+      // (relaunch.bin, beside relaunch_title.txt) has no reader then: removed.
+      std::remove((rex::filesystem::GetExecutableFolder() / "relaunch.bin").string().c_str());
+      title = Title::kGame;
+      why += "; Geometry Wars is not ready in this build (--pgr3_geometry_wars=true runs it): the game again";
+    }
   } else if (CommandLineAsksForGeometryWars()) {
     title = Title::kGeometryWars;
     why = "--pgr3_title=gw";
