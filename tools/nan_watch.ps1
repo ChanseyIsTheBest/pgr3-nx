@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Force $logs | Out-Null
 $log = Join-Path $logs "$Name.log"
 Remove-Item $log -ErrorAction SilentlyContinue
 $runArgs = @("--log_file=$log", "--audio_mute=true", "--window_start_minimized=true", "--fullscreen=false",
-             "--game_data_root=D:/beautifulkatamari/game", "--user_data_root=$root/out/pc_user",
+             "--game_data_root=D:/projectgothamracing3/game", "--user_data_root=$root/out/pc_user",
              "--nfsmw_captura_cada_s=$Every", "--nfsmw_captura_max=60", "--log_file_writer=false") +
            @($Extra -split ' ' | Where-Object { $_ })
 $runArgs = @($runArgs | ForEach-Object { if ($_ -match ' ' -and $_ -notmatch '^".*"$') { '"' + $_ + '"' } else { $_ } })

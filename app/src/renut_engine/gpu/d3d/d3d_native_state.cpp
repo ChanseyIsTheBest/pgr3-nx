@@ -8,6 +8,7 @@
  * D3DDevice_Set* and the CDevice internals they share. Their register
  * packets, which N&B's D3D writes into the ring, are left out.
  */
+#include "pgr3_title.h"  // pgr3-nx gw: the running executable
 #include "renut_engine/gpu/d3d/d3d_native.h"
 #include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
@@ -803,8 +804,12 @@ constexpr SamplerStateFn kSamplerStateFns[kSamplerStates] = {
 // rr6-nx: this game's state tables, {getter, setter, default} per state: 97 render states at 0x823763E0 and 20 sampler states at
 // 0x82376870, found by Zuma's defaults (the same XDK; the only match of each). Its D3D_InitializeApiState copies them to the
 // device's dispatch tables, through which the game reaches every state function.
-constexpr u32 kRenderStateTable = 0x823763E0, kRr6RenderStates = 97;
-constexpr u32 kSamplerStateTable = 0x82376870, kRr6SamplerStates = 20;
+constexpr u32 kRenderStateTablePgr3 = 0x825271F0, kRr6RenderStates = 97;  // pgr3-nx: the same 97 defaults row for row (RR6 0x823763E0)
+constexpr u32 kRenderStateTableGw = 0x820E02A8;  // pgr3-nx gw: gw.xex's (tools/gw_renut_hooks.py)
+#define kRenderStateTable (::pgr3::title::IsGeometryWars() ? kRenderStateTableGw : kRenderStateTablePgr3)
+constexpr u32 kSamplerStateTablePgr3 = 0x82527680, kRr6SamplerStates = 20;  // pgr3-nx: RR6 0x82376870
+constexpr u32 kSamplerStateTableGw = 0x820E0738;  // pgr3-nx gw: gw.xex's (tools/gw_renut_hooks.py)
+#define kSamplerStateTable (::pgr3::title::IsGeometryWars() ? kSamplerStateTableGw : kSamplerStateTablePgr3)
 // rr6-nx: this XDK's tables have 97 records in another order (below), so N&B's 101 defaults, in the order of kRenderStateFns,
 // are kept here (zuma-nx's: from Bejeweled 3's tables, the same values). The 20 sampler states are in the same order.
 constexpr u32 kRenderStateDefaults[101] = {
@@ -1642,7 +1647,9 @@ namespace {
 
 // Per D3DFORMAT (low 6 bits) its format description; 0xF00 marks a float
 // depth format (word_82005200).
-constexpr u32 kFormatTable = 0x8206C088;  // rr6-nx: Zuma's 128 bytes, word for word; CreateSurface `addi r9,r9,-16248`;  // katamari-nx: 0x82005200->0x820FA9D0
+constexpr u32 kFormatTablePgr3 = 0x820E81C8;  // pgr3-nx: RR6's 128 bytes, word for word; rr6-nx 0x8206C088: Zuma's 128 bytes, word for word; CreateSurface `addi r9,r9,-16248`;  // katamari-nx: 0x82005200->0x820FA9D0
+constexpr u32 kFormatTableGw = 0x82001460;  // pgr3-nx gw: gw.xex's (tools/gw_renut_hooks.py)
+#define kFormatTable (::pgr3::title::IsGeometryWars() ? kFormatTableGw : kFormatTablePgr3)
 // The register packets between RB_COPY_CONTROL and RB_COPY_DEST_INFO.
 constexpr u32 kCopyControl = 0x2A18;
 constexpr u32 kCopyDestInfo = 0x2A24;

@@ -4,7 +4,7 @@
 # (the generated functions are sub_XXXXXXXX in the PDB) and renut.exe's load address, then stops the process.
 #   powershell -File tools\hang_dump.ps1 -Seconds 330 -Name hang1 [-Gap 25] [-Extra "--input_script=..."] [-Visible]
 param([int]$Seconds = 300, [string]$Name = "hang", [int]$Every = 15, [int]$Gap = 25, [string]$Extra = "", [switch]$Visible,
-      [string]$Game = "D:/beautifulkatamari/game")
+      [string]$Game = "D:/projectgothamracing3/game")
 $root = Split-Path -Parent $PSScriptRoot
 $dir = Join-Path $root "app\out\pc"
 $exe = Join-Path $dir "renut.exe"

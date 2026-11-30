@@ -19,6 +19,7 @@
 // katamari-nx: N&B's title update is not part of this port (Beautiful Katamari has no title update in the user's
 // files). The DLC installer is (2026-10-31, the user's 16 DLC packages): reNut upstream's, game-agnostic.
 #include "renut_engine/dlc_install.h"
+#include "pgr3_title.h"  // pgr3-nx (2026-12-01): which of the disc's two executables runs
 #include "profiler/profiler.h"
 #include "profiler/profiler_overlay.h"
 #include "game_menu.h"  // blur-nx (2026-11-18): the game menu (A+B+X+Y+L+R, F8)
@@ -88,7 +89,8 @@ public:
     static std::unique_ptr<rex::ui::WindowedApp> Create(
         rex::ui::WindowedAppContext& ctx) {
         // katamari-nx: banjo-nx's name, so its config is renut.toml (the built-in config's build: OnConfigurePaths).
-        return std::unique_ptr<RenutApp>(new RenutApp(ctx, "renut", PPCImageConfig));
+        // pgr3-nx (2026-12-01): default.xex or gw.xex (src/pgr3_title.h).
+        return std::unique_ptr<RenutApp>(new RenutApp(ctx, "renut", pgr3::title::ImageInfo()));
     }
 
     // katamari-nx (2026-11-02, sa2-nx's design): the Switch build's fixed settings, compiled in and applied before
@@ -351,6 +353,9 @@ public:
 
     // A game_root folder next to the executable is used when no path was given.
     // On the Switch that is sdmc:/switch/pgr3-nx/game_root (the extracted disc).
+    // pgr3-nx (2026-12-01): the executable pgr3::title chose (game:\default.xex or game:\gw.xex).
+    void OnLoadXexImage(std::string& xex_image) override { xex_image = pgr3::title::XexPath(); }
+
     void OnConfigurePaths(rex::PathConfig& paths) override {
 #if defined(KATAMARI_BUILTIN_CONFIG)
         // The player's settings file. Not renut.toml: the test builds' full one, left on an SD card, would override

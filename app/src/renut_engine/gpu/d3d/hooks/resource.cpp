@@ -18,6 +18,7 @@
  * D3D does; the GPU cache flushes they would queue are left out (the host
  * reads guest memory directly).
  */
+#include "pgr3_title.h"  // pgr3-nx gw: the running executable
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -59,7 +60,11 @@ using namespace renut::gpu;
 // memory of resources N&B's code allocated itself.
 // katamari-nx: Beautiful Katamari's XMemFree is sub_824CAB98 (the hardware-device init frees with
 // `lis r4,0xB1800000; li r3,0; bl` to it where N&B's calls sub_822089F0).
-REX_IMPORT(__imp__sub_8224DBB0, GameXMemFree, void(u32, u32));
+REX_IMPORT(__imp__sub_823C5350, GameXMemFreePgr3, void(u32, u32));  // pgr3-nx: RR6 sub_8224DBB0 (XMemFree, struct signature)
+REX_IMPORT(__imp__sub_82094A90, GameXMemFreeGw, void(u32, u32));  // pgr3-nx gw: gw.xex's
+static inline void GameXMemFree(u32 a0, u32 a1) {
+  return ::pgr3::title::IsGeometryWars() ? GameXMemFreeGw(a0, a1) : GameXMemFreePgr3(a0, a1);
+}
 // The kernel's physical memory, as XPhysicalAlloc / XPhysicalFree use it.
 REX_IMPORT(__imp__MmAllocatePhysicalMemoryEx, MmAllocatePhysicalMemoryEx,
            u32(u32, u32, u32, u32, u32, u32));
@@ -189,7 +194,9 @@ void FreePhysical(u32 va) {
 
 // The GPU format table (word_82005200): per D3D format low 6 bits, bits per
 // pixel in the low byte, flags in the high one.
-constexpr u32 kFormatTable = 0x8206C088;  // rr6-nx: Zuma's 128 bytes, word for word;  // katamari-nx: 0x82005200->0x820FA9D0
+constexpr u32 kFormatTablePgr3 = 0x820E81C8;  // pgr3-nx: RR6's 128 bytes, word for word; rr6-nx 0x8206C088: Zuma's 128 bytes, word for word;  // katamari-nx: 0x82005200->0x820FA9D0
+constexpr u32 kFormatTableGw = 0x82001460;  // pgr3-nx gw: gw.xex's (tools/gw_renut_hooks.py)
+#define kFormatTable (::pgr3::title::IsGeometryWars() ? kFormatTableGw : kFormatTablePgr3)
 
 u16 FormatTableEntry(u32 format) {
   const auto *table = GuestPtr<const be_u16>(kFormatTable);
@@ -1433,12 +1440,36 @@ u32 D3DDevice_CreateIndexBuffer_hook(u32 length, u32 usage, u32 format) {
 // Renut's texture and surface caches): SetTexture, the locks, SetRenderTarget, SetDepthStencilSurface, Resolve. Renut's own
 // objects (vertex and index buffers, declarations, shaders, the automatic surfaces: OwnsHeader or a record) keep Renut's
 // AddRef and Release.
-REX_IMPORT(__imp__sub_82254608, Rr6GuestAddRef, u32(u32));
-REX_IMPORT(__imp__sub_82254B88, Rr6GuestRelease, u32(u32));
-REX_IMPORT(__imp__sub_82254670, Rr6GuestGetType, u32(u32));
-REX_IMPORT(__imp__sub_82254720, Rr6GuestDestroy, void(u32));
-REX_IMPORT(__imp__sub_82252CB8, Rr6GuestCreateSurface, u32(u32, u32, u32, u32, u32));
-REX_IMPORT(__imp__sub_82252FC0, Rr6GuestSurfaceGetDesc, void(u32, u32));
+REX_IMPORT(__imp__sub_823D4220, Rr6GuestAddRefPgr3, u32(u32));  // pgr3-nx: RR6 sub_82254608 (struct)
+REX_IMPORT(__imp__sub_82030F38, Rr6GuestAddRefGw, u32(u32));  // pgr3-nx gw: gw.xex's
+static inline u32 Rr6GuestAddRef(u32 a0) {
+  return ::pgr3::title::IsGeometryWars() ? Rr6GuestAddRefGw(a0) : Rr6GuestAddRefPgr3(a0);
+}
+REX_IMPORT(__imp__sub_823D47A0, Rr6GuestReleasePgr3, u32(u32));  // pgr3-nx: RR6 sub_82254B88 (struct)
+REX_IMPORT(__imp__sub_820314B8, Rr6GuestReleaseGw, u32(u32));  // pgr3-nx gw: gw.xex's
+static inline u32 Rr6GuestRelease(u32 a0) {
+  return ::pgr3::title::IsGeometryWars() ? Rr6GuestReleaseGw(a0) : Rr6GuestReleasePgr3(a0);
+}
+REX_IMPORT(__imp__sub_823D4288, Rr6GuestGetTypePgr3, u32(u32));  // pgr3-nx: RR6 sub_82254670 (struct)
+REX_IMPORT(__imp__sub_82030FA0, Rr6GuestGetTypeGw, u32(u32));  // pgr3-nx gw: gw.xex's
+static inline u32 Rr6GuestGetType(u32 a0) {
+  return ::pgr3::title::IsGeometryWars() ? Rr6GuestGetTypeGw(a0) : Rr6GuestGetTypePgr3(a0);
+}
+REX_IMPORT(__imp__sub_823D4338, Rr6GuestDestroyPgr3, void(u32));  // pgr3-nx: RR6 sub_82254720 (D3DResource destroy, struct signature)
+REX_IMPORT(__imp__sub_82031050, Rr6GuestDestroyGw, void(u32));  // pgr3-nx gw: gw.xex's
+static inline void Rr6GuestDestroy(u32 a0) {
+  return ::pgr3::title::IsGeometryWars() ? Rr6GuestDestroyGw(a0) : Rr6GuestDestroyPgr3(a0);
+}
+REX_IMPORT(__imp__sub_823D34A0, Rr6GuestCreateSurfacePgr3, u32(u32, u32, u32, u32, u32));  // pgr3-nx: RR6 sub_82252CB8 (struct)
+REX_IMPORT(__imp__sub_82035890, Rr6GuestCreateSurfaceGw, u32(u32, u32, u32, u32, u32));  // pgr3-nx gw: gw.xex's
+static inline u32 Rr6GuestCreateSurface(u32 a0, u32 a1, u32 a2, u32 a3, u32 a4) {
+  return ::pgr3::title::IsGeometryWars() ? Rr6GuestCreateSurfaceGw(a0, a1, a2, a3, a4) : Rr6GuestCreateSurfacePgr3(a0, a1, a2, a3, a4);
+}
+REX_IMPORT(__imp__sub_823D37A8, Rr6GuestSurfaceGetDescPgr3, void(u32, u32));  // pgr3-nx: RR6 sub_82252FC0 (struct)
+REX_IMPORT(__imp__sub_82035B98, Rr6GuestSurfaceGetDescGw, void(u32, u32));  // pgr3-nx gw: gw.xex's
+static inline void Rr6GuestSurfaceGetDesc(u32 a0, u32 a1) {
+  return ::pgr3::title::IsGeometryWars() ? Rr6GuestSurfaceGetDescGw(a0, a1) : Rr6GuestSurfaceGetDescPgr3(a0, a1);
+}
 
 std::mutex g_rr6_shadow_mutex;
 std::unordered_map<u32, u32> g_rr6_texture_shadows;  // the game's texture -> its shadow header (kept per address)
@@ -2066,26 +2097,37 @@ u32 Rr6AddRefAny(u32 resource) {
 
 } // namespace renut::gpu::native
 
-BANJO_RENUT_HOOK(sub_82252CB8, Rr6CreateSurface);  // D3DDevice_CreateSurface  // rr6-nx: 64-byte header, 0x01040001; 6 sites; the game's object and a Renut record; Katamari 824D23F8
+BANJO_RENUT_HOOK(sub_823D34A0, Rr6CreateSurface);  // D3DDevice_CreateSurface  // rr6-nx: 64-byte header, 0x01040001; 6 sites; the game's object and a Renut record; Katamari 824D23F8  // pgr3-nx: RR6 sub_82252CB8 (struct)
+BANJO_RENUT_HOOK(sub_82035890, Rr6CreateSurface);  // pgr3-nx gw: gw.xex's twin of sub_823D34A0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DB028, D3DResource_Destroy_hook);  // D3DResource_Destroy  // rr6-nx: not hooked in this XDK; Katamari 824DB028
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DB448, D3D_UnlockResource_hook);  // D3D_UnlockResource  // rr6-nx: not hooked in this XDK; Katamari 824DB448
-BANJO_RENUT_HOOK(sub_82254D90, D3DVertexBuffer_Unlock_hook);  // D3DVertexBuffer_Unlock  // rr6-nx: 4 instructions, reads +12; 11 sites, one for each Lock; Katamari 824DB7B0
-BANJO_RENUT_HOOK(sub_822510A8, Rr6SurfaceUnlockRect);  // D3DSurface_UnlockRect  // rr6-nx: Zuma pair of sub_82128958; Katamari 824D0700
+BANJO_RENUT_HOOK(sub_823D48F8, D3DVertexBuffer_Unlock_hook);  // D3DVertexBuffer_Unlock  // rr6-nx: 4 instructions, reads +12; 11 sites, one for each Lock; Katamari 824DB7B0  // pgr3-nx: RR6 sub_82254D90 (struct)
+BANJO_RENUT_HOOK(sub_820316C0, D3DVertexBuffer_Unlock_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D48F8
+BANJO_RENUT_HOOK(sub_823D19F8, Rr6SurfaceUnlockRect);  // D3DSurface_UnlockRect  // rr6-nx: Zuma pair of sub_82128958; Katamari 824D0700  // pgr3-nx: RR6 sub_822510A8 (struct)
+BANJO_RENUT_HOOK(sub_82033D98, Rr6SurfaceUnlockRect);  // pgr3-nx gw: gw.xex's twin of sub_823D19F8
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DB210, LockResource_hook);  // D3D_LockResource  // rr6-nx: not hooked in this XDK; Katamari 824DB210
-BANJO_RENUT_HOOK(sub_82254D20, Rr6VertexBufferLock);  // D3DVertexBuffer_Lock  // rr6-nx: returns base + offset (Zuma's adapter); 11 sites; Katamari 824DB760
-BANJO_RENUT_HOOK(sub_82254E50, Rr6IndexBufferLock);  // D3DIndexBuffer_Lock  // rr6-nx: returns base + offset; 2 sites; Katamari 824DB870
+BANJO_RENUT_HOOK(sub_823D4888, Rr6VertexBufferLock);  // D3DVertexBuffer_Lock  // rr6-nx: returns base + offset (Zuma's adapter); 11 sites; Katamari 824DB760  // pgr3-nx: RR6 sub_82254D20 (struct)
+BANJO_RENUT_HOOK(sub_82031650, Rr6VertexBufferLock);  // pgr3-nx gw: gw.xex's twin of sub_823D4888
+BANJO_RENUT_HOOK(sub_823D4908, Rr6IndexBufferLock);  // D3DIndexBuffer_Lock  // rr6-nx: returns base + offset; 2 sites; Katamari 824DB870  // pgr3-nx: RR6 sub_82254E50 (struct)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D1918, D3D_LockSurface_hook);  // D3D_LockSurface  // rr6-nx: not hooked in this XDK; Katamari 824D1918
-BANJO_RENUT_HOOK(sub_82252498, Rr6TextureLockRect);  // D3D_Lock2DSurface  // rr6-nx: the target of the thunks sub_82252A18 (level) and sub_82252AD8 (face, level); Katamari 824D19E0
+BANJO_RENUT_HOOK(sub_823D2D40, Rr6TextureLockRect);  // D3D_Lock2DSurface  // rr6-nx: the target of the thunks sub_82252A18 (level) and sub_82252AD8 (face, level); Katamari 824D19E0  // pgr3-nx: RR6 sub_82252498 (struct)
+BANJO_RENUT_HOOK(sub_82035150, Rr6TextureLockRect);  // pgr3-nx gw: gw.xex's twin of sub_823D2D40
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D1A70, D3D_Lock3DSurface_hook);  // D3D_Lock3DSurface  // rr6-nx: not hooked in this XDK; Katamari 824D1A70
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8263E958, D3DArrayTexture_LockRect_hook);  // D3DArrayTexture_LockRect  // rr6-nx: not hooked in this XDK; Katamari 8263E958
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D2148, D3DLineTexture_LockRect_hook);  // D3DLineTexture_LockRect  // rr6-nx: not hooked in this XDK; Katamari 824D2148
-BANJO_RENUT_HOOK(sub_82253018, Rr6SurfaceLockRect);  // D3DSurface_LockRect  // rr6-nx: Zuma pair of sub_8212A870; on the texture's shadow; Katamari 824D25B8
-BANJO_RENUT_HOOK(sub_82253088, Rr6VolumeLockBox);  // D3DVolume_LockBox  // rr6-nx: Katamari pair; (volume, locked, box, flags); Katamari 824D2620
+BANJO_RENUT_HOOK(sub_823D3800, Rr6SurfaceLockRect);  // D3DSurface_LockRect  // rr6-nx: Zuma pair of sub_8212A870; on the texture's shadow; Katamari 824D25B8  // pgr3-nx: RR6 sub_82253018 (struct)
+BANJO_RENUT_HOOK(sub_82035BF0, Rr6SurfaceLockRect);  // pgr3-nx gw: gw.xex's twin of sub_823D3800
+BANJO_RENUT_HOOK(sub_823D3870, Rr6VolumeLockBox);  // D3DVolume_LockBox  // rr6-nx: Katamari pair; (volume, locked, box, flags); Katamari 824D2620  // pgr3-nx: RR6 sub_82253088 (struct)
+BANJO_RENUT_HOOK(sub_82035C60, Rr6VolumeLockBox);  // pgr3-nx gw: gw.xex's twin of sub_823D3870
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8263EA48, D3D_Lock3DSurface_hook);  // D3D_Lock3DSurface_Thunk  // rr6-nx: not hooked in this XDK; Katamari 8263EA48
-BANJO_RENUT_HOOK(sub_82254608, Rr6AddRef);  // D3DResource_AddRef  // rr6-nx: Zuma pair of sub_82122300; 2 sites; Katamari 824DB550
-BANJO_RENUT_HOOK(sub_82254B88, Rr6Release);  // D3DResource_Release  // rr6-nx: Zuma pair of sub_82122880; 57 sites; Katamari 824DB5C8
-BANJO_RENUT_HOOK(sub_82254670, Rr6GetType);  // D3DResource_GetType  // rr6-nx: Zuma pair of sub_82122368; 8 sites; Katamari 824DAF98
-BANJO_RENUT_HOOK(sub_82252FC0, Rr6SurfaceGetDesc);  // D3DSurface_GetDesc  // rr6-nx: Katamari pair; the game's surfaces by the game's code, the automatic ones by Renut's; Katamari 824D2520
+BANJO_RENUT_HOOK(sub_823D4220, Rr6AddRef);  // D3DResource_AddRef  // rr6-nx: Zuma pair of sub_82122300; 2 sites; Katamari 824DB550  // pgr3-nx: RR6 sub_82254608 (struct)
+BANJO_RENUT_HOOK(sub_82030F38, Rr6AddRef);  // pgr3-nx gw: gw.xex's twin of sub_823D4220
+BANJO_RENUT_HOOK(sub_823D47A0, Rr6Release);  // D3DResource_Release  // rr6-nx: Zuma pair of sub_82122880; 57 sites; Katamari 824DB5C8  // pgr3-nx: RR6 sub_82254B88 (struct)
+BANJO_RENUT_HOOK(sub_820314B8, Rr6Release);  // pgr3-nx gw: gw.xex's twin of sub_823D47A0
+BANJO_RENUT_HOOK(sub_823D4288, Rr6GetType);  // D3DResource_GetType  // rr6-nx: Zuma pair of sub_82122368; 8 sites; Katamari 824DAF98  // pgr3-nx: RR6 sub_82254670 (struct)
+BANJO_RENUT_HOOK(sub_82030FA0, Rr6GetType);  // pgr3-nx gw: gw.xex's twin of sub_823D4288
+BANJO_RENUT_HOOK(sub_823D37A8, Rr6SurfaceGetDesc);  // D3DSurface_GetDesc  // rr6-nx: Katamari pair; the game's surfaces by the game's code, the automatic ones by Renut's; Katamari 824D2520  // pgr3-nx: RR6 sub_82252FC0 (struct)
+BANJO_RENUT_HOOK(sub_82035B98, Rr6SurfaceGetDesc);  // pgr3-nx gw: gw.xex's twin of sub_823D37A8
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D25D8, D3DVolume_GetDesc_hook);  // D3DVolume_GetDesc  // rr6-nx: the game's own code (sub_82253040, XDK 2135's headers)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D1258, Get2DSurfaceDesc);  // D3D_Get2DSurfaceDesc  // rr6-nx: the game's own code (sub_82251DC8, XDK 2135's headers)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8263E970, Get2DSurfaceDesc);  // D3D_Get2DSurfaceDesc_Thunk  // rr6-nx: not hooked in this XDK; Katamari 8263E970
@@ -2095,13 +2137,13 @@ BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D0E90, LevelLayout_hook);  // D3D_GetLevel
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D1458, SubresourceLayout_hook);  // D3D_GetSubresourceLayout  // rr6-nx: not hooked in this XDK; Katamari 824D1458
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D2080, D3DBaseTexture_GetLevelCount_hook);  // D3DBaseTexture_GetLevelCount  // rr6-nx: the game's own code (sub_822528A0, XDK 2135's headers)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8263E960, D3DArrayTexture_GetArraySize_hook);  // D3DArrayTexture_GetArraySize  // rr6-nx: not hooked in this XDK; Katamari 8263E960
-BANJO_RENUT_HOOK(sub_82251090, Rr6TextureUnlockRect);  // D3DArrayTexture_UnlockRect  // rr6-nx: Zuma pair of sub_82128940; (texture, level); Katamari 824D06E8
+BANJO_RENUT_HOOK(sub_823D19E0, Rr6TextureUnlockRect);  // D3DArrayTexture_UnlockRect  // rr6-nx: Zuma pair of sub_82128940; (texture, level); Katamari 824D06E8  // pgr3-nx: RR6 sub_82251090 (struct)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DB8B8, D3DConstantBuffer_Unlock_hook);  // D3DConstantBuffer_Unlock  // rr6-nx: not hooked in this XDK; Katamari 824DB8B8
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D2090, D3DTexture_GetSurfaceLevel_hook);  // D3DTexture_GetSurfaceLevel  // rr6-nx: the game's own code (sub_82252970, XDK 2135's headers)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D2160, D3DCubeTexture_GetCubeMapSurface_hook);  // D3DCubeTexture_GetCubeMapSurface  // rr6-nx: the game's own code (sub_82252A30, XDK 2135's headers)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D2228, D3DVolumeTexture_GetVolumeLevel_hook);  // D3DVolumeTexture_GetVolumeLevel  // rr6-nx: the game's own code (sub_82252AF0, XDK 2135's headers)
-BANJO_RENUT_HOOK(sub_82254C70, D3DDevice_CreateVertexBuffer_hook);  // D3DDevice_CreateVertexBuffer  // rr6-nx: Zuma pair of sub_82122968; 11 sites; Katamari 824DB698
-BANJO_RENUT_HOOK(sub_82254DA0, Rr6CreateIndexBuffer);  // D3DDevice_CreateIndexBuffer  // rr6-nx: 20-byte header, 0x41020001 / 0x01020001; 2 sites; Format 0 16-bit, 1 32-bit; Katamari 824DB7C0
+BANJO_RENUT_UNHOOKED_HOOK(unlinked_82254C70, D3DDevice_CreateVertexBuffer_hook);  // D3DDevice_CreateVertexBuffer  // rr6-nx: Zuma pair of sub_82122968; 11 sites; Katamari 824DB698  // pgr3-nx: not linked in this game (RR6 sub_82254C70)
+BANJO_RENUT_UNHOOKED_HOOK(unlinked_82254DA0, Rr6CreateIndexBuffer);  // D3DDevice_CreateIndexBuffer  // rr6-nx: 20-byte header, 0x41020001 / 0x01020001; 2 sites; Format 0 16-bit, 1 32-bit; Katamari 824DB7C0  // pgr3-nx: not linked in this game (RR6 sub_82254DA0)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D22D8, D3DDevice_CreateTexture_hook);  // D3DDevice_CreateTexture  // rr6-nx: the game's own code (sub_82252B98, XDK 2135's headers)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D1B18, SetTextureHeader_hook);  // D3D_SetTextureHeader  // rr6-nx: the game's own code (sub_822525D0, XDK 2135's headers)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D09C8, FindTextureSize_hook);  // D3D_FindTextureSize  // rr6-nx: not hooked in this XDK; Katamari 824D09C8
@@ -2111,6 +2153,8 @@ BANJO_RENUT_UNHOOKED_HOOK(unlinked_8263DCA8, GetGpuTextureDimensions_hook);  // 
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D0788, BlockSizeOfGpuFormat_hook);  // D3D_BlockSizeOfGpuFormat  // rr6-nx: the game's own code (sub_822510C0, XDK 2135's headers)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D08A8, AlignTextureDimensions_hook);  // D3D_AlignTextureDimensions  // rr6-nx: the game's own code (sub_82251268, XDK 2135's headers)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D0D38, GetMipTailLevelOffsetCoords_hook);  // D3D_GetMipTailLevelOffsetCoords  // rr6-nx: the game's own code (sub_822518B0, XDK 2135's headers)
-BANJO_RENUT_HOOK(sub_8224E758, Rr6Release);  // rr6-nx: a shader's own Release (the count at +4, data at +12): Renut's objects
-BANJO_RENUT_HOOK(sub_8224ED60, Rr6Release);  // rr6-nx: a declaration's own Release (the count at +4): Renut's objects
-BANJO_RENUT_HOOK(sub_82254EB8, Rr6IndexBufferUnlock);  // D3DIndexBuffer_Unlock  // rr6-nx: 4 instructions, reads +12; 2 sites
+BANJO_RENUT_HOOK(sub_823CA098, Rr6Release);  // rr6-nx: a shader's own Release (the count at +4, data at +12): Renut's objects  // pgr3-nx: RR6 sub_8224E758 (struct)
+BANJO_RENUT_HOOK(sub_82033380, Rr6Release);  // pgr3-nx gw: gw.xex's twin of sub_823CA098
+BANJO_RENUT_HOOK(sub_823CA6A0, Rr6Release);  // rr6-nx: a declaration's own Release (the count at +4): Renut's objects  // pgr3-nx: RR6 sub_8224ED60 (struct)
+BANJO_RENUT_HOOK(sub_82033988, Rr6Release);  // pgr3-nx gw: gw.xex's twin of sub_823CA6A0
+BANJO_RENUT_HOOK(sub_823D4970, Rr6IndexBufferUnlock);  // D3DIndexBuffer_Unlock  // rr6-nx: 4 instructions, reads +12; 2 sites  // pgr3-nx: RR6 sub_82254EB8 (struct)

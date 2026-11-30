@@ -34,6 +34,14 @@ def find_shader_headers(data, aligned=True):
         if (aligned and o % 4) or o + 0x24 > len(data):
             continue
         virt, phys = struct.unpack_from(">II", data, o + 4)
+        # pgr3-nx (2026-11-30; rr6-nx's rr6_shader_dump.py, XenosRecomp's container_0e.h IsContainer0E): XDK 2.0.2099's
+        # and 2.0.2135's version 0x0E has no physical offset / size pair in front of its info: the 0x11 checks below
+        # refused all 332 of Project Gotham Racing 3's. XenosRecomp converts these to 0x11 itself (main.cpp).
+        if data[o + 2] == 0x0E and o + 0x18 <= len(data):
+            defs, consts, info = struct.unpack_from(">III", data, o + 12)
+            if 0x18 <= virt < 0x10000 and 0 < phys < 0x100000 and o + virt + phys <= len(data) and                     defs < virt and consts < virt and 0x18 <= info < virt:
+                hdrs.append(o)
+                continue
         ct, dt, so = struct.unpack_from(">III", data, o + 0x10)
         if not (0x24 <= virt < 0x10000 and 0 < phys < 0x100000 and o + virt <= len(data)):
             continue

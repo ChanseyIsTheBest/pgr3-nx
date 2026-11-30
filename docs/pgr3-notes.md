@@ -1,0 +1,164 @@
+# Project Gotham Racing 3 port: notes
+
+This file records the port: what each step found, with its evidence. The project starts from a copy of the ultimate
+base (`D:\renut-ultimate\base`, renut_nx_ultimate_base at 7455b9c9, ports 1-460: its files, not its history),
+read-only. The method docs are renut-nx's (`D:\Banjo kazooie port\banjo-nx\docs`). The nearest ports:
+
+- **Ridge Racer 6** (rr6-nx, `D:\ridge racer 6\rr6-nx`, read-only): XDK 2.0.2135, a non-LTCG launch title on Renut
+  with its own XDK 2135 layer (device head, state tables, adapters for that XDK's texture and surface objects). Its
+  layer is the model of this port's Renut (below).
+- **Kameo** (kameo-nx, `D:\kameo\kameo-nx`): the same base XDK 2.0.2099, but linked with D3D9**LTCG** and ported at
+  its title update's 2.0.2135; it runs the game's own device. Not the model here: PGR3 links D3D9 as a library.
+- **Blur** (blur-nx, `D:\blur\blur-nx`, read-only): the same developer (Bizarre Creations), five years newer: its
+  title update method, its Bink movies to H.265.
+- ssasr-nx, pokersmash-nx: the strip of Katamari's game layer from the base.
+
+The request (2026-11-30, 22:30 AEST): port Project Gotham Racing 3 to the PC and the Switch from the ultimate base, the
+Switch the main goal; work uninterrupted until 10:37 pm AEST on 2026-12-01; the PC and Ryujinx only (no console,
+nothing on its SD card, until the user says so); both executables (default.xex and gw.xex, Geometry Wars: Retro
+Evolved); the title update ported; a package for the console by then. The progress log is
+[pgr3-progress.md](pgr3-progress.md).
+
+## Decisions (made without asking, as the request said)
+
+| What | Decision | Why |
+|---|---|---|
+| Game files | `D:\projectgothamracing3\game` (`tools/extract_iso.py` of the PAL disc: 848 files, 6.0 GB), outside the repo | the request |
+| Title update | `D:\projectgothamracing3\update` (`tools/stfs_extract.py`): `default.xexp` and `gw.xexp`, each copied beside its executable in the game folder; the generator applies `default.xexp` (and the runtime does too: `sdk/src/system/user_module.cpp`, a sibling `<xex>p`) | the request: generate from the patched images |
+| `app/assets` | a junction to `D:\projectgothamracing3\game` | no second 6 GB copy on a disk with 18 GB free |
+| Internal project name | `renut` (as the base) | its CMake, post-codegen passes and renderer glue name `renut_*`; the NRO, its title and the SD folder are pgr3-nx |
+| Untracked build inputs | copied from the base's working tree: DXC (`app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin`), SDL3's GPU shaders (`.hlsl`) and the other git-ignored third-party files, the host shader tools (`out/glslang`, `out/deko3d_tools`), the base's built generator (`sdk/out/win-amd64`) | git-ignored in the base (culdcept-nx's / pokersmash-nx's list) |
+| Katamari's layer | taken out as ssasr-nx's strip did (the lists, PGO profiles, stage diagnostic, WMV movie hook, DLC unlock-pack list, its tomls, configs and icon); the macro names (`KATAMARI_BUILTIN_CONFIG`, `KATAMARI_RENUT_HOOKS`) stay the base's | the request |
+| Player toml | `pgr3.toml` beside the NRO (`app/pgr3_switch.toml`), the built-in settings `app/pgr3_switch_defaults.toml`; `REX_SWITCH_TOML_NAME` set for the code-blocks swap | the base's design |
+| MSAA | off (`msaa_level = 1`, the base's default) | the game's own count is the user's decision |
+| Forwarder | none (three cores): `banjo_forwarder_program_id = ""` | Katamari's id is the user's Katamari forwarder |
+| Icon | a plain placeholder (`tools/switch/icon/pgr3_icon.jpg`: the name on a gradient, no game art) | the user can replace it |
+| NRO | "Project Gotham Racing 3", ChanseyIsTheBest, 0.1.0 | the base's author; below 1.0 until the user's console test |
+| Hand-written natives | none | the request: only from a console profile |
+
+## The game (2026-11-30)
+
+- Disc: XGD2, the PAL edition, 7.8 GB image, 848 files, 6.0 GB extracted.
+- `default.xex` (6,008,832 bytes): title **4D5307D1**, version 0.0.0.4; base `0x82000000`, entry `0x8236EE60`, image
+  `0x980000` (9.5 MB); AES + basic compression.
+- XDK: every static library **2.0.2099** (XRTLLIB and XAPILIB QFE 11, D3D9 QFE 6, D3DX9 3, XBOXKRNL 3, XAUD 9,
+  LIBCMT 3, XGRAPHC 3, XONLINE 9, XHV 12, XMP 7). **D3D9, not D3D9LTCG**: the game calls Direct3D's functions (Kameo,
+  the same XDK, inlined them). D3D's build qword at `0x82527778` reads `0x0002000008334006`, 2.0.2099 QFE 6, in the
+  patched image too.
+- The PE header inside the image says ImageBase `0x00400000` (the XEX loads it at `0x82000000`): three post-codegen
+  tools read the base from there (below).
+- Sections (from the patched image's PE header, at `0x82000000`): `.rdata` `82000400-82127F78`, `.pdata`
+  `82128000-8213DC88`, `BINKBSS`, `.text` `82150000-824F0C78`, `BINK` `824F0E00-8250122C` (code: the Bink library),
+  `.data` `82510000-8294BBD8`, `BINKDATA`, `.tls`, `.XEXID`, `.idata`, `.XBLD`, `.reloc`.
+- `gw.xex` (438,272 bytes): Geometry Wars: Retro Evolved, title 4D5307D1, entry `0x82029DA8`, XDK 2.0.2099 (D3D9,
+  XGRAPHC, XNET, XAUD, XMP; no XHV); its data in `GeometryWars\`.
+
+### The title update (2026-11-30)
+
+- Package `TU_16L61UH_0000000000000.0000000000184`: "Project Gotham Racing 3 Title Update #5" (LIVE, title 4D5307D1,
+  content type 000B0000, 243 blocks; its folder is named after the media id 75528D49), two files: `default.xexp`
+  (987,136 bytes) and `gw.xexp` (4,096 bytes).
+- The generator: "XEX patch applied successfully: base version: 0.0.0.0, new version: 0.0.5.4", "0 function table
+  entries written again (the base image covered them)". The patched executable: version **0.0.5.4**, file time
+  2006-10-05 15:57:43 UTC, media id 75528D49, image `0xA40000` (10.25 MB, 768 KB larger than the disc's).
+
+## Code generation (2026-11-30)
+
+- Config: `app/renut_config.toml`, the base's codegen keys that need no per-game audit.
+- First run: one "target not in any function", `0x824131F0`, a function reached only by a this-adjusting thunk's tail
+  jump (`0x8241A548`: `addi r3,r3,4; b 0x824131F0`), right after its neighbour's tail branch: declared
+  (`app/config/renut_funcs.toml`).
+- Second run: "Unresolved b target 0x824658E4 from 0x82465810": sub_82465300 keeps a frame pointer
+  (`addi r31,r1,-2528`); its two catch funclets (`0x8246581C`, `0x82465884`) sit inline between its body and its
+  epilogue, and the body ends with `b 0x824658E4` over them. The epilogue is declared as its own function
+  (`share_registers`: it reads the parent's r31). Then 133 files, 9 s.
+- **Pointer sweep** (`tools/pointer_fixpoint.py --image out/renut_image.bin`): 7,145 gaps, 56 candidates, 53 accepted
+  (3 without code), fixpoint in pass 2; one "built at" (`0x823FC3D8`, built 0x38 after itself: not katamari-nx's
+  jump-table shape). **Gap sweep** (`tools/gap_sweep.py`): 555 candidates, 31 accepted, fixpoint.
+  `tools/override_labels_check.py`: 0 suspicious of 84.
+- **Built pointers** (`tools/built_ptr_scan.py`, port 191): 0 candidates (16,617 functions registered, 11,153
+  `.pdata` functions).
+- **Jump tables** (`tools/switch_check.py --code 82150000:8250122C`): 555 `bctr` (234 absolute, 303 indirect, 4 byte, 14
+  half); 252 switches and 50 indirect calls generated; truncated 0, wrong targets 0, missed 0. Two with no bound the
+  checker reads (`sub_824837F8`, `sub_82487B98`, half tables): both bounded by `cmplwi r11,7; bgt` (8 cases, 8
+  generated). Two odd shapes (`0x82474E48`, `0x82476390`) generated as indirect calls.
+- **setjmp / longjmp** by shape: setjmp `0x8247F3D0` (a hook word check `lis r4,0x8295; lwz r0,-17464(r4); bnectr`,
+  then `stfd f14,0(r3)` ..., the image's only one), 7 callers; longjmp `0x8247F2B0` (`lfd f14,0(r7)` at +0x3C, the
+  only one), 11 callers.
+- **Register diet** (all on, `non_volatile_as_local_keep = ["v64-v127"]` from the start, katamari-nx's rc3 finding).
+  `tools/non_argument_audit.py --noreturn=8247F2B0` on code generated WITHOUT the options: ENTRY 608 (the save /
+  restore helpers, kept by name; MSVC unwind funclets `addi r31,r12,-N`; the stack probe `sub_8247F284`,
+  `neg r11,r12`), RET 4, HANDOVER 0: 397 functions kept (`tools/diet_keep_list.py`). `tools/read_before_write.py` on
+  code generated WITH the options: setjmp itself and its callers' `env.*` copies (handled by the generator), nothing
+  else: **no other `share_registers` needed**. `--with-option`: one HANDOVER, `sub_823E9550` -> `sub_823FC698` r11,
+  both setjmp callers: the callee's only read of r11 is the generator's `env.r11 = r11` save (a volatile register,
+  dead after a longjmp back).
+
+### Post-codegen: the image base (2026-11-30)
+
+`tools/ro_constants.py` stopped ("not the image this code was generated from"): it, `tools/flush_mode_flow.py` (the
+entry point among the addresses in the image) and `tools/crt_signatures.py` read the image base from the PE header,
+which says `0x00400000` in this XDK's executables. Each now takes `0x82000000` when the header's base is not a 360
+address (a handoff for the base: `out/` in the port folder).
+
+## Renut at XDK 2.0.2099 (2026-11-30)
+
+The base's Renut stands at Katamari's XDK 2.0.5632. PGR3's Direct3D is far older; Ridge Racer 6's port (XDK 2.0.2135)
+already runs Renut on an XDK this old, with Renut's own device in Katamari's layout except its head, which sits where
+that XDK's inline code writes (ring +0, count +12, dirty masks +16, state tables +0x60 / +0x1E4 / +0x234), and
+adapters for the XDK's own texture and surface objects (the game's loaders and D3DX read them).
+
+**Measured:**
+
+- `tools/xdk_sigmatch.py hooks` on rr6-nx's tree (base-sync: its bound hooks at RR6's addresses) wrote a `struct`
+  table of 260 signatures (`out/xdk_2.0.2135_rr6_sigs.json`); `find` in PGR3: **234 single hits**, 26 not found. The
+  `struct` mask keeps field offsets, so those 234 functions read the same device fields in both XDKs: the device head
+  and state tables are 2135's.
+- The 26 with the `address` mask: 10 single hits (their field offsets differ: DrawVertices, DrawIndexedVertices,
+  DrawVerticesUP, BeginVertices, EndVertices, SetVertexShader, the viewport-enable state, KickOff, BlockOnFence,
+  CreateDevice), 2 ambiguous.
+- The state tables, found by RR6's 97 render and 20 sampler defaults: **`0x825271F0`** and **`0x82527680`** (RR6
+  `0x823763E0` / `0x82376870`), the same defaults row for row. Their getters and setters agree with the signature hits
+  for all 202 state hooks both have, none disagrees; 6 more by their rows (PresentInterval, the four
+  HighPrecisionBlendEnable setters).
+- By token alignment between paired neighbours (`out/neigh_match.py`): Resolve `sub_823CEF68` (0.963),
+  SetRenderTarget `sub_823CE288` (0.862), SetDepthStencilSurface `sub_823CE620` (0.867), SetViewport `sub_823CDBA0`
+  (0.874).
+- **No D3DDevice_Present**: the game's frame end `sub_821507A0` calls Resolve (flags 0x300 into the front buffer) and
+  Swap itself. Swap is `sub_823CADB8`, the image's only VdSwap caller, (device, front buffer, 0): bound to the base's
+  Swap hook (Blur's case).
+- Not linked in this game: CreateVertexBuffer, CreateIndexBuffer (no `lis rX,0x0101` anywhere: the game makes its own
+  vertex buffer headers), GetRenderTarget, GetDepthStencilSurface, GetViewport.
+- Data: the caps table `0x820E83E0` (GetDeviceCaps' 304 bytes, the same as RR6's), the format table `0x820E81C8` (the
+  same 128 bytes), the VdGlobalDevice import slot `0x820005A0`, the build qword `0x82527778`.
+- RR6's imports of XDK functions, each a single `struct` hit: GetCurrentThreadId `sub_823C1FD0`, XMemFree
+  `sub_823C5350`, D3DResource AddRef / Release / GetType / destroy `sub_823D4220` / `47A0` / `4288` / `4338`,
+  CreateSurface `sub_823D34A0`, the surface's GetDesc `sub_823D37A8`.
+
+**What was taken from rr6-nx:** its d3d layer only (`d3d.h`, `d3d_native.h`, `d3d_native_state.cpp`,
+`hooks/*.cpp`), three-way merged from the base at port 264 (rr6-nx base-sync's last base port) into this tree (port
+460): five conflicts, each resolved with the base's newer form and RR6's XDK change (the dirty masks at +16 in the
+base's new TouchTags and Pending, the Flags gamma hooks, the BeginIndexedVertices block). Its renderer files outside
+d3d/ are either in the base already (ports 43-47) or RR6's own diagnostics. Then `tools/renut_hook_remap_pgr3.py`:
+254 hooks moved, 6 unbound, 8 imports moved.
+
+## Geometry Wars: the launch (2026-11-30, read from the code)
+
+- The string `GAME:\gw.xex` is at `0x820DBC50`. `sub_823750B8` (the arcade cabinet's start) writes a flag into the
+  profile (`sub_822C8C18`), sets one byte of launch data (`XamLoaderSetLaunchData`, from `0x82004700` or
+  `0x820DBC4C`), and calls `sub_823C78F8("GAME:\gw.xex", 0)`, which calls `XamLoaderLaunchTitle`.
+- The SDK's `XamLoaderLaunchTitle` (`sdk/src/kernel/xam/xam_info.cpp`) relaunches only the title's own executable
+  (port 205, sims3-nx's, on the Switch); any other path ends the title. The generator supports `[[modules]]` (XEX DLLs)
+  in a manifest; a second title is something else (to do).
+
+## What the PC runs needed (2026-12-01)
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Exit C000008F (an inexact result) on the audio worker, in the game's XAudio mixer (sub_8241B728 ...) 7 s in | `XHostThread::Execute` never seeded its context's FPSCR from the host (`InitHost`, which XThread::Execute does): the guest's first flush-mode switch wrote `csr \| FlushMask` over 0, an MXCSR with FTZ / DAZ and every exception unmasked | `sdk/src/system/xthread.cpp`: the host thread's context starts from the host's word (handoff for the base: rr6-nx and kameo-nx masked the exception per game) |
+| The shader dump found 0 of the executable's 332 containers | `tools/renut_shader_dump.py` checked 0x11 headers only (port 410 had added the 0x0E magic, not its layout) | rr6-nx's 0x0E check (`IsContainer0E`): 105 vertex, 227 pixel, 305 distinct (handoff) |
+| `[FATAL] Call to invalid or unregistered function at guest address 0x00400000` from `sub_823D04E8` while the front end loaded a car | XDK 2.0.2099's ring-segment allocator calls the allocator D3D keeps in the device (+0x3524, context +0x3528); Renut's device holds Katamari's fields there | hooked (`Pgr3RingSegment_hook`, hooks/device.cpp): space made as BeginRingBig makes it, success returned. Katamari's counterpart (sub_824DF5F8) and RR6's (sub_8225A9D8) are unhooked there |
+
+The boot: the Bizarre Creations, Microsoft Game Studios and Dolby logos and the intro (Bink, the game's own decoder:
+the executable has `BINK` / `BINKDATA` sections), then the front end: `UI\Movies\in_world.bik`, the cube maps, the cars.
+The music: `XMPPlayTitlePlaylist` (the radio, WMA through the XMP library's XMsg calls).

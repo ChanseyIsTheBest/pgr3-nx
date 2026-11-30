@@ -4,7 +4,7 @@
 # thread's backtrace (the generated functions are named sub_XXXXXXXX in the PDB) and stops the process.
 #   powershell -File tools\lldb_trap.ps1 [-Seconds 120] [-Out out\lldb_trap.txt] [-Break InvalidFunctionTrap] [-Extra "--input_script=..."]
 param([int]$Seconds = 120, [string]$Out = "out\lldb_trap.txt", [string]$Break = "InvalidFunctionTrap", [string]$Extra = "",
-      [string]$Game = "D:/beautifulkatamari/game")
+      [string]$Game = "D:/projectgothamracing3/game")
 $root = Split-Path -Parent $PSScriptRoot
 $lldb = "D:\sonic transformed\_tools\llvm\bin\lldb.exe"
 $dir = Join-Path $root "app\out\pc"

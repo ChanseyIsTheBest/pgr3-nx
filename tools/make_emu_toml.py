@@ -12,7 +12,7 @@ import sys
 import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_katamari_tomls import apply  # noqa: E402
+from make_pgr3_tomls import apply  # noqa: E402
 
 SCRIPT = '15:START,22:A,27:A,32:A,37:A,42:A,47:A,52:A,57:A,62:A,67:A,72:A,80:A,85:A,90:A,95:A,100:A'
 

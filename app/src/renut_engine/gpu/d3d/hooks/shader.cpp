@@ -12,6 +12,7 @@
  * guest objects; the host side is kept per object address, keyed by the same
  * container hash.
  */
+#include "pgr3_title.h"  // pgr3-nx gw: the running executable
 #include <algorithm>
 #include <rex/latched_switch.h>  // port 459
 #include <atomic>
@@ -1117,9 +1118,12 @@ void D3DVertexShader_Bind_hook(u32 shader_va, u32 declaration_va, mapped_u32 str
 
 } // namespace
 
-BANJO_RENUT_HOOK(sub_8224EF40, D3DDevice_CreateVertexShader_hook);  // D3DDevice_CreateVertexShader  // rr6-nx: Zuma pair of sub_82125BB8; 1 site; Katamari 824D6120
-BANJO_RENUT_HOOK(sub_8224EE50, D3DDevice_CreatePixelShader_hook);  // D3DDevice_CreatePixelShader  // rr6-nx: Zuma pair of sub_82125AC8; 1 site; Katamari 824D6010
-BANJO_RENUT_HOOK(sub_8224ECA0, D3DDevice_CreateVertexDeclaration_hook);  // D3DDevice_CreateVertexDeclaration  // rr6-nx: Zuma pair of sub_82124AB8; 2 sites; Katamari 824D4C50
+BANJO_RENUT_HOOK(sub_823CA900, D3DDevice_CreateVertexShader_hook);  // D3DDevice_CreateVertexShader  // rr6-nx: Zuma pair of sub_82125BB8; 1 site; Katamari 824D6120  // pgr3-nx: RR6 sub_8224EF40 (struct)
+BANJO_RENUT_HOOK(sub_82033B68, D3DDevice_CreateVertexShader_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CA900
+BANJO_RENUT_HOOK(sub_823CA810, D3DDevice_CreatePixelShader_hook);  // D3DDevice_CreatePixelShader  // rr6-nx: Zuma pair of sub_82125AC8; 1 site; Katamari 824D6010  // pgr3-nx: RR6 sub_8224EE50 (struct)
+BANJO_RENUT_HOOK(sub_82033A78, D3DDevice_CreatePixelShader_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CA810
+BANJO_RENUT_HOOK(sub_823CA5E0, D3DDevice_CreateVertexDeclaration_hook);  // D3DDevice_CreateVertexDeclaration  // rr6-nx: Zuma pair of sub_82124AB8; 2 sites; Katamari 824D4C50  // pgr3-nx: RR6 sub_8224ECA0 (struct)
+BANJO_RENUT_HOOK(sub_820338C8, D3DDevice_CreateVertexDeclaration_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CA5E0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8263FBD0, D3DVertexShader_Bind_hook);  // D3DVertexShader_Bind  // rr6-nx: not hooked in this XDK; Katamari 8263FBD0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D4838, XGRegisterVertexShader_hook);  // XGRegisterVertexShader  // rr6-nx: not hooked in this XDK; Katamari 824D4838
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_826375A0, XGRegisterPixelShader_hook);  // XGRegisterPixelShader  // rr6-nx: not hooked in this XDK; Katamari 826375A0

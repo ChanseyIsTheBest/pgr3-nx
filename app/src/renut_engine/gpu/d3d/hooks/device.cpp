@@ -13,6 +13,7 @@
  * render thread has read the batch's data; D3D's fence waits wait for that
  * (BlockOnFence_hook), and Swap waits when the game gets a frame too far ahead.
  */
+#include "pgr3_title.h"  // pgr3-nx gw: the running executable
 #include <rex/frame_latency.h>  // banjo-nx (2026-10-19)
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
@@ -99,7 +100,11 @@ using namespace renut::gpu;
 // Kernel exports the device code uses.
 // katamari-nx: Beautiful Katamari's GetCurrentThreadId is sub_824C1C10 (`lwz r11,256(r13); lwz r3,332(r11); blr`,
 // N&B's rex_GetCurrentThreadId 0x8220F1E0 byte for byte).
-REX_IMPORT(__imp__sub_8231CBB8, GuestGetCurrentThreadId, u32());
+REX_IMPORT(__imp__sub_823C1FD0, GuestGetCurrentThreadIdPgr3, u32());  // pgr3-nx: RR6 sub_8231CBB8 (GetCurrentThreadId, struct signature)
+REX_IMPORT(__imp__sub_82094AB0, GuestGetCurrentThreadIdGw, u32());  // pgr3-nx gw: gw.xex's
+static inline u32 GuestGetCurrentThreadId() {
+  return ::pgr3::title::IsGeometryWars() ? GuestGetCurrentThreadIdGw() : GuestGetCurrentThreadIdPgr3();
+}
 REX_IMPORT(__imp__RtlInitializeCriticalSection, RtlInitializeCriticalSection, void(u32));
 REX_IMPORT(__imp__KeQueryPerformanceFrequency, KeQueryPerformanceFrequency, u32());
 REX_IMPORT(__imp__KeGetCurrentProcessType, KeGetCurrentProcessType, u32());
@@ -161,7 +166,9 @@ constexpr u32 kDeviceOffsetsMinusOne[] = {21532, 21536, 14912};  // katamari-nx:
 constexpr u32 kDeviceTypeNoHardware = 2;
 // Copied from the global qword at 0x82DA3478 into every device.
 constexpr u32 kDeviceOffsetGlobalQword = 10880;
-constexpr u32 kGlobalQwordVa = 0x82376960;  // rr6-nx: holds 0x0002000008574000 (2.0.2135.0);  // katamari-nx: 0x82DA3478->0x82AD93F8
+constexpr u32 kGlobalQwordVaPgr3 = 0x82527778;  // pgr3-nx: holds 0x0002000008334006 (2.0.2099 QFE 6); rr6-nx: 0x82376960 (2.0.2135.0);  // katamari-nx: 0x82DA3478->0x82AD93F8
+constexpr u32 kGlobalQwordVaGw = 0x820E0880;  // pgr3-nx gw: gw.xex's (tools/gw_renut_hooks.py)
+#define kGlobalQwordVa (::pgr3::title::IsGeometryWars() ? kGlobalQwordVaGw : kGlobalQwordVaPgr3)
 // Hardware-path fields: two critical sections, QueryPerformanceFrequency and
 // its reciprocal as floats, and 41 words set to -1.
 constexpr u32 kDeviceOffsetCriticalSection0 = 14920;  // katamari-nx: 14944->14920
@@ -169,7 +176,9 @@ constexpr u32 kDeviceOffsetCriticalSection1 = 14948;  // katamari-nx: 14972->149
 constexpr u32 kDeviceOffsetPerfFrequency = 21560;  // katamari-nx: 21588->21560
 constexpr u32 kDeviceOffsetTitleMinusOne = 21672;  // katamari-nx: 23380->21672
 // Import slot holding the address of the kernel's VdGlobalDevice variable.
-constexpr u32 kVdGlobalDeviceImportSlot = 0x82000598;  // rr6-nx: the image's only word 0xFFCAE000 (sub_8224E758 reads it);  // katamari-nx: 0x820007F8->0x82000750
+constexpr u32 kVdGlobalDeviceImportSlotPgr3 = 0x820005A0;  // pgr3-nx: the image's only word 0xFFCAE000; rr6-nx 0x82000598: the image's only word 0xFFCAE000 (sub_8224E758 reads it);  // katamari-nx: 0x820007F8->0x82000750
+constexpr u32 kVdGlobalDeviceImportSlotGw = 0x82000514;  // pgr3-nx gw: gw.xex's (tools/gw_renut_hooks.py)
+#define kVdGlobalDeviceImportSlot (::pgr3::title::IsGeometryWars() ? kVdGlobalDeviceImportSlotGw : kVdGlobalDeviceImportSlotPgr3)
 // The device's gamma (+0x3A84 here: red, green, blue, 256 words each) for the display to pick up (StoreGamma; the
 // Swap hook hands it to Video::NoteGameGamma). dmc_devil-nx (527367bb): named once for both (its remap changed the
 // two by hand; this was defined after the Swap hook, which used the literal).
@@ -614,6 +623,24 @@ u32 BeginRingBig_hook(u32 device_va, u32 count) {
   if (d.W(native::off::Ring) + count * 4 > d.W(native::off::RingLimit))
     native::RewindRing(d);
   return d.W(native::off::Ring);
+}
+
+// pgr3-nx (2026-12-01): XDK 2.0.2099's ring-segment allocator, sub_823D04E8(device, dwords, flags) in Project Gotham
+// Racing 3 (Katamari's unhooked sub_824DF5F8, RR6's sub_8225A9D8 by shape): it calls the allocator D3D stores in the
+// device (+0x3524, its context +0x3528), which Renut's device (Katamari's layout there) does not hold, so the first
+// call (loading a car in the front end) went to 0x00400000. The original's callers are KickOff, Resolve and
+// BeginVertices (hooked) and five D3D functions reached through pointers, whose packets go to Renut's ring sink, which
+// nothing reads: the space is made as BeginRingBig makes it, and the call reports success (non-zero).
+u32 Pgr3RingSegment_hook(u32 device_va, u32 count, u32 /*flags*/) {
+  static std::atomic<uint32_t> calls{0};
+  if (calls.fetch_add(1, std::memory_order_relaxed) == 0)
+    RGPU_INFO("[pgr3] ring-segment allocator (sub_823D04E8) reached: {} dwords; answered from Renut's ring", count);
+  const native::Device d = native::DeviceAt(device_va);
+  if (!d)
+    return 0;
+  if (d.W(native::off::Ring) + count * 4 > d.W(native::off::RingLimit))
+    native::RewindRing(d);
+  return 1;
 }
 
 // PRING CDevice::BeginRingManual() [0x82A6DD88]
@@ -1099,7 +1126,9 @@ void D3DDevice_InsertCallback_hook(u32 device, u32 /*type*/, u32 callback, u32 c
 
 constexpr u32 kDeviceOffsetReferenceCount = 0x3C;
 constexpr u32 kDeviceOffsetOwnerThread = 0x2A88;
-constexpr u32 kDeviceCapsVa = 0x8206BF58;  // rr6-nx: GetDeviceCaps sub_8224F0D8 copies 304 bytes from it;  // N&B's constant D3DCAPS9 (katamari-nx: 0x82161B30->0x820FC1F8)
+constexpr u32 kDeviceCapsVaPgr3 = 0x820E83E0;  // pgr3-nx: GetDeviceCaps sub_823D5A80 copies 304 bytes from it (the same bytes as RR6's); rr6-nx 0x8206BF58: GetDeviceCaps sub_8224F0D8 copies 304 bytes from it;  // N&B's constant D3DCAPS9 (katamari-nx: 0x82161B30->0x820FC1F8)
+constexpr u32 kDeviceCapsVaGw = 0x820016D8;  // pgr3-nx gw: gw.xex's (tools/gw_renut_hooks.py)
+#define kDeviceCapsVa (::pgr3::title::IsGeometryWars() ? kDeviceCapsVaGw : kDeviceCapsVaPgr3)
 constexpr u32 kDeviceCapsSize = 0x130;
 // katamari-nx: XDK 2.0.5632 has no D3D_IsFusion and no such word (N&B's 0x82DC67D4); 0 = not a Fusion GPU.
 constexpr u32 kFusionVa = 0;      // non-zero on a Fusion GPU
@@ -1410,19 +1439,24 @@ void SetFence(u32 device_va) {
 } // namespace renut::gpu::native
 
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E0590, D3DDevice_InsertCallback_hook);  // D3DDevice_InsertCallback  // rr6-nx: not hooked in this XDK; Katamari 824E0590
-BANJO_RENUT_HOOK(sub_8225A148, D3DDevice_AddRef_hook);  // D3DDevice_AddRef  // rr6-nx: Zuma pair of sub_82121720: the count at +12; Katamari 824D01C8
+BANJO_RENUT_HOOK(sub_823D58C8, D3DDevice_AddRef_hook);  // D3DDevice_AddRef  // rr6-nx: Zuma pair of sub_82121720: the count at +12; Katamari 824D01C8  // pgr3-nx: RR6 sub_8225A148 (struct)
+BANJO_RENUT_HOOK(sub_820316D0, D3DDevice_AddRef_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D58C8
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D0430, D3DDevice_AcquireThreadOwnership_hook);  // D3DDevice_AcquireThreadOwnership  // rr6-nx: not hooked in this XDK; Katamari 824D0430
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D0470, D3DDevice_ReleaseThreadOwnership_hook);  // D3DDevice_ReleaseThreadOwnership  // rr6-nx: not hooked in this XDK; Katamari 824D0470
-BANJO_RENUT_HOOK(sub_8224F0D8, D3DDevice_GetDeviceCaps_hook);  // D3DDevice_GetDeviceCaps  // rr6-nx: Katamari pair; 1 site; Katamari 824E6410
+BANJO_RENUT_HOOK(sub_823D5A80, D3DDevice_GetDeviceCaps_hook);  // D3DDevice_GetDeviceCaps  // rr6-nx: Katamari pair; 1 site; Katamari 824E6410  // pgr3-nx: RR6 sub_8224F0D8 (struct)
+BANJO_RENUT_HOOK(sub_82039408, D3DDevice_GetDeviceCaps_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D5A80
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_82641498, D3DDevice_GetDisplayMode_hook);  // D3DDevice_GetDisplayMode  // rr6-nx: not hooked in this XDK; Katamari 82641498
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8225D1D0, D3DDevice_BlockOnFence_hook);  // D3DDevice_BlockOnFence  // rr6-nx: not hooked in this XDK; Katamari 8225D1D0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E89E8, D3D_SynchronizeToPresentationInterval_hook);  // D3D_SynchronizeToPresentationInterval  // rr6-nx: not hooked in this XDK; Katamari 824E89E8
-BANJO_RENUT_HOOK(sub_82254C08, D3DResource_GetDevice_hook);  // D3DResource_GetDevice  // rr6-nx: Zuma pair of sub_82122900; 1 site; Katamari 8263D4B8
+BANJO_RENUT_HOOK(sub_823D4820, D3DResource_GetDevice_hook);  // D3DResource_GetDevice  // rr6-nx: Zuma pair of sub_82122900; 1 site; Katamari 8263D4B8  // pgr3-nx: RR6 sub_82254C08 (struct)
+BANJO_RENUT_HOOK(sub_82031538, D3DResource_GetDevice_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D4820
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_82BC8078, D3D_IsFusion_hook);  // D3D_IsFusion  // rr6-nx: not hooked in this XDK; Katamari 82BC8078
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DE218, D3DDevice_SetGammaRamp_flags_hook);  // D3DDevice_SetGammaRamp  // rr6-nx: not hooked in this XDK; Katamari 824DE218
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DE2F8, D3DDevice_SetPWLGamma_flags_hook);  // D3DDevice_SetPWLGamma  // rr6-nx: not hooked in this XDK; Katamari 824DE2F8
-BANJO_RENUT_HOOK(sub_8225A260, Direct3D_CreateDevice_hook);  // Direct3D_CreateDevice  // rr6-nx: Zuma pair of sub_82121838; 1 site; Katamari 824D0598
-BANJO_RENUT_HOOK(sub_8225A208, D3DDevice_Release_hook);  // D3DDevice_Release  // rr6-nx: Zuma pair of sub_821217E0; 3 sites; Katamari 824D0368
+BANJO_RENUT_HOOK(sub_823D59F8, Direct3D_CreateDevice_hook);  // Direct3D_CreateDevice  // rr6-nx: Zuma pair of sub_82121838; 1 site; Katamari 824D0598  // pgr3-nx: RR6 sub_8225A260 (addrmask)
+BANJO_RENUT_HOOK(sub_820317E8, Direct3D_CreateDevice_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D59F8
+BANJO_RENUT_HOOK(sub_823D58E0, D3DDevice_Release_hook);  // D3DDevice_Release  // rr6-nx: Zuma pair of sub_821217E0; 3 sites; Katamari 824D0368  // pgr3-nx: RR6 sub_8225A208 (struct)
+BANJO_RENUT_HOOK(sub_82031790, D3DDevice_Release_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D58E0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824ED278, D3D_XenonGpu_Initialize_hook);  // D3D_XenonGpu_Initialize  // rr6-nx: not hooked in this XDK; Katamari 824ED278
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E11A0, D3D_InitializeApiState_hook);  // D3D_InitializeApiState  // rr6-nx: not hooked in this XDK; Katamari 824E11A0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E1408, D3D_InitializePresentationParameters_hook);  // D3D_InitializePresentationParameters  // rr6-nx: not hooked in this XDK; Katamari 824E1408
@@ -1430,17 +1464,26 @@ BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E1B50, D3D_CDevice_Uninitialize_hook);  //
 // rr6-nx (2026-11-02): the pairing left these four unlinked, so XDK 2135's own ring code ran on Renut's device, whose layout is this
 // XDK's only as far as the constants: it read render states as ring and fence fields. Paired by hand from the code: sub_8225B5E0
 // returns the ring after its kick, sub_8225B7C0(device, count) reserves count dwords, sub_8225B038(device, fence, type, no_kick) waits.
-BANJO_RENUT_HOOK(sub_8225B5E0, KickOff_hook);  // D3D_CDevice_KickOff
+BANJO_RENUT_HOOK(sub_823D1198, KickOff_hook);  // D3D_CDevice_KickOff  // pgr3-nx: RR6 sub_8225B5E0 (addrmask)
+BANJO_RENUT_HOOK(sub_82038600, KickOff_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D1198
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E0110, KickOffSegment_hook);  // D3D_CDevice_KickOffSegment  // rr6-nx: sub_8225B4A0, reached only through sub_8225B5E0, hooked above
-BANJO_RENUT_HOOK(sub_8225B7C0, BeginRingBig_hook);  // D3D_CDevice_BeginRingBig
+BANJO_RENUT_HOOK(sub_823D04E8, Pgr3RingSegment_hook);  // pgr3-nx: XDK 2099's ring-segment allocator (above)
+BANJO_RENUT_HOOK(sub_820379F8, Pgr3RingSegment_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D04E8
+BANJO_RENUT_HOOK(sub_823D13B8, BeginRingBig_hook);  // D3D_CDevice_BeginRingBig  // pgr3-nx: RR6 sub_8225B7C0 (struct)
+BANJO_RENUT_HOOK(sub_820387E0, BeginRingBig_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D13B8
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8255A200, BeginRingManual_hook);  // D3D_CDevice_BeginRingManual  // rr6-nx: not hooked in this XDK; Katamari 8255A200
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DF3F0, RingBufferDeviceAllocate_hook);  // D3D_RingBufferDeviceAllocate  // rr6-nx: not hooked in this XDK; Katamari 824DF3F0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_821FC318, AllocateInlineData_hook);  // D3D_CDevice_AllocateInlineData  // rr6-nx: not hooked in this XDK; Katamari 821FC318
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E05E8, D3DDevice_SetRingBufferParameters_hook);  // D3DDevice_SetRingBufferParameters  // rr6-nx: not hooked in this XDK; Katamari 824E05E8
-BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E8E90, D3DDevice_Swap_hook);  // D3DDevice_Swap  // rr6-nx: not hooked in this XDK; Katamari 824E8E90
+// pgr3-nx (2026-11-30): PGR3 links no D3DDevice_Present (RR6's hook: unlinked in draw.cpp). Its frame end
+// (sub_821507A0) resolves the front buffer (Resolve, flags 0x300) and calls Swap(device, front buffer, 0) itself, so
+// Swap is bound here: sub_823CADB8, the image's only VdSwap caller (Blur's case: the base counts frames in this hook).
+BANJO_RENUT_HOOK(sub_823CADB8, D3DDevice_Swap_hook);  // D3DDevice_Swap  // pgr3-nx: the only VdSwap caller; Katamari 824E8E90
+BANJO_RENUT_HOOK(sub_82032718, D3DDevice_Swap_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CADB8
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(unlinked_82640818, D3DDevice_BeginCommandBuffer_hook);  // D3DDevice_BeginCommandBuffer  // rr6-nx: not hooked in this XDK; Katamari 82640818
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_82640DE8, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer  // rr6-nx: not hooked in this XDK; Katamari 82640DE8
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(unlinked_821F1A78, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer  // rr6-nx: not hooked in this XDK; Katamari 821F1A78
-BANJO_RENUT_HOOK(sub_8225B038, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence  // rr6-nx: paired by hand, see KickOff above
+BANJO_RENUT_HOOK(sub_823D0B48, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence  // rr6-nx: paired by hand, see KickOff above  // pgr3-nx: RR6 sub_8225B038 (addrmask)
+BANJO_RENUT_HOOK(sub_82038058, BlockOnFence_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D0B48
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D0290, CBlocker_Check_hook);  // D3D_CBlocker_Check  // rr6-nx: not hooked in this XDK; Katamari 824D0290
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E03D0, IsFencePending_hook);  // D3DDevice_IsFencePending  // rr6-nx: not hooked in this XDK; Katamari 824E03D0

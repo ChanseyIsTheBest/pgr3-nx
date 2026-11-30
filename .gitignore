@@ -49,3 +49,4 @@ pgo/*
 pgo-inplace/*
 !pgo-inplace/*.gcda
 *.xexp
+app/generated_gw/

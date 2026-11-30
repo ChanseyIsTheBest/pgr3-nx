@@ -1767,6 +1767,15 @@ void XHostThread::Execute() {
   // Let the kernel know we are starting.
   kernel_state_->OnThreadExecute(this);
 
+  // pgr3-nx (2026-12-01): a host thread that runs guest code (the audio worker calls the game's render-driver client)
+  // starts its context's FPSCR from the host's word, as XThread::Execute does for a guest thread. Left at 0, the first
+  // flush-mode switch of the guest code (enableFlushModeUnconditional: csr |= FlushMask; setcsr(csr)) wrote an MXCSR
+  // with FTZ / DAZ and every exception mask clear: Project Gotham Racing 3's XAudio mixer then stopped the PC build with
+  // C000008F (an inexact result) in its first second of sound (rr6-nx and kameo-nx met the same and masked it per game).
+  if (thread_state_) {
+    thread_state_->context()->fpscr.InitHost();
+  }
+
   int ret = host_fn_();
 
   // Exit.

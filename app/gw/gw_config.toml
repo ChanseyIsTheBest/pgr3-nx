@@ -1,0 +1,27 @@
+# pgr3-nx (2026-12-01): Geometry Wars: Retro Evolved (gw.xex, title 4D5307D1, XDK 2.0.2099) - ReXGlue codegen
+# configuration. The keys that need no per-game audit, as default.xex's; no register diet (a small game: no audit).
+project_name = "gw"
+file_path = "../assets/gw.xex"
+out_directory_path = "../generated_gw"
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+fcti_inline = true
+dcbt_prefetch = true
+rotate_word_shifts = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = true
+fp_copy_pairs = true
+fp_copy_forwarding = true
+div_inline = true
+fp_moves_modeless = true
+
+[functions]
+# The same XDK library code as default.xex's 0x824131F0: a function reached only by a this-adjusting thunk's tail
+# jump (0x8207A780: `addi r3,r3,4; b 0x82075140`), right after its neighbour's tail branch.
+"0x82075140" = { }
