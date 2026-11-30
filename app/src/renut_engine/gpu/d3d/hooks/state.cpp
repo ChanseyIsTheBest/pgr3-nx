@@ -505,15 +505,12 @@ void D3DDevice_SetScreenExtentQueryMode_hook(u32 device, u32 mode) {
   native::SetScreenExtentQueryMode(native::DeviceAt(device), mode);
 }
 
-// pgr3-nx (2026-12-01): XDK 2.0.2099's one setter of the boolean shader constants, sub_823CA040(device, register,
-// const BOOL*, count): one array of 256 (the vertex shader's 0-127, the pixel shader's 128-255) from the 2099 device's
-// +0x2790, its pending bit 63 of the third mask. Every call the game makes starts at 0 or 28 (vertex).
-void Pgr3SetShaderConstantB_hook(u32 device, u32 start, mapped_u32 data, u32 count) {
-  if (start >= 128)
-    SetShaderConstantsB(device, 0x2790, start - 128, data, count);
-  else
-    SetShaderConstantsB(device, 0x2780, start, data, count);
-}
+// pgr3-nx (2026-12-01): XDK 2.0.2099's sub_823CA040(device, register, const BOOL*, count) is
+// D3DDevice_SetPixelShaderConstantB: it writes the bits from +0x2790, which is m_Constants.PixelShaderB in Renut's
+// layout too (the float constants matched it already: SetVertexShaderConstantF sub_823C9DB0 writes +0x780). The game
+// calls it with registers 0 and 28; the material shader's g_textureSet_N branches read them. Bound to Renut's
+// SetPixelShaderConstantB below (first taken for a single 256-bit array with the vertex shader's half first, which
+// left the pixel shader's bools unset: the trees' leaves drawn as grey or wrongly textured squares).
 
 // pgr3-nx (2026-12-01): XDK 2.0.2099's sub_823D8E08(device, pixel, register, count): float constants set through the
 // command ring. It writes a SET_CONSTANT packet header for count registers (index ((register - pixel * 256) * 4) &
@@ -1054,7 +1051,7 @@ BANJO_RENUT_HOOK(sub_823D84D8, D3DDevice_SetPredication_hook);  // D3DDevice_Set
 // and +0x2D04), the boolean constants (above), the ring's float constants (above).
 BANJO_RENUT_HOOK(sub_823CDAD8, D3DDevice_SetScissorRect_hook);  // D3DDevice_SetScissorRect  // pgr3-nx
 BANJO_RENUT_HOOK(sub_82030010, D3DDevice_SetScissorRect_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CDAD8
-BANJO_RENUT_HOOK(sub_823CA040, Pgr3SetShaderConstantB_hook);  // D3DDevice_SetShaderConstantB (2099)  // pgr3-nx
+BANJO_RENUT_HOOK(sub_823CA040, D3DDevice_SetPixelShaderConstantB_hook);  // D3DDevice_SetPixelShaderConstantB (2099)  // pgr3-nx
 BANJO_RENUT_HOOK(sub_823D8E08, Pgr3BeginShaderConstantF4_hook);  // the ring's SET_CONSTANT (2099)  // pgr3-nx
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824EFA58, D3DDevice_SetPredication_hook);  // D3DDevice_SetPredication  // rr6-nx: not hooked in this XDK; Katamari 824EFA58
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(unlinked_826411C0, D3DDevice_SetCommandBufferPredication_hook);  // D3DDevice_SetCommandBufferPredication  // rr6-nx: not hooked in this XDK; Katamari 826411C0
