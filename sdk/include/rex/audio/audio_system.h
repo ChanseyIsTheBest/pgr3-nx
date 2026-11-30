@@ -32,6 +32,7 @@ namespace rex::audio {
 constexpr memory::fourcc_t kAudioSaveSignature = memory::make_fourcc("XAUD");
 
 class AudioDriver;
+class WmaPlayer;
 class XmaDecoder;
 
 // Hook before each audio frame requested from the game (robotic audio in the alley crashes): the app
@@ -53,6 +54,11 @@ class AudioSystem : public system::IAudioSystem {
   virtual void Shutdown();
 
   X_STATUS RegisterClient(uint32_t callback, uint32_t callback_arg, size_t* out_index);
+  // hexic2-nx (2026-11-04): a client with a host callback, for host-side sound (WmaPlayer): called on the audio worker for each frame
+  // the output consumes, and it must SubmitFrame every time. Unregistered like any other.
+  using HostFrameCallback = void (*)(void* arg);
+  X_STATUS RegisterHostClient(HostFrameCallback callback, void* arg, size_t* out_index);
+  WmaPlayer* wma_player() const { return wma_player_.get(); }
   void UnregisterClient(size_t index);
   void SubmitFrame(size_t index, uint32_t samples_ptr);
 
@@ -79,6 +85,7 @@ class AudioSystem : public system::IAudioSystem {
   memory::Memory* memory_ = nullptr;
   runtime::FunctionDispatcher* function_dispatcher_ = nullptr;
   std::unique_ptr<XmaDecoder> xma_decoder_;
+  std::unique_ptr<WmaPlayer> wma_player_;
   uint32_t queued_frames_;
 
   std::atomic<bool> worker_running_ = {false};
@@ -92,6 +99,8 @@ class AudioSystem : public system::IAudioSystem {
     uint32_t callback_arg;
     uint32_t wrapped_callback_arg;
     bool in_use;
+    HostFrameCallback host_callback;
+    void* host_arg;
   } clients_[kMaximumClientCount];
 
   int FindFreeClient();

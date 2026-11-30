@@ -243,3 +243,19 @@ trees' functions register in one table: the running one's only); the XEX path gi
 port 205's relaunch only for the executable's own name (`xam_relaunch_titles`); every Renut hook bound to one
 address (each gets a twin); the data hooks read from the image (state tables, caps, imports) as constants (a choice on
 the running executable).
+
+## The Switch build and Ryujinx (2026-12-01)
+
+- The shader package (`tools/switch_shaders.ps1`, on `out/renut_shader_dump`: the image's 305 containers, gw.xex's 4 and
+  the PC runs' captures): 312 of 313 compile (106 vertex, 206 pixel). The one left out, `ps_807A8326331013D0` (a 3 KB
+  container, never seen in a draw log of these runs), translates to 51,031 lines (2.4 MB) of GLSL, a loop unrolled
+  whole; uam had worked 29 minutes and grown to 2.6 GB on it when it was stopped (the package counts it as failed: its
+  draws, if any, are skipped). A handoff for the base: a size limit or a loop-unroll cap before uam.
+- The NRO: `tools/build_switch.bat` (`app/out/switch`, every shader built in): 45.5 MB, Geometry Wars' tree in it.
+- Ryujinx, the first run (`out/emu_runs/ryu1`, 240 s, `out/ryu_test.toml`: captures every 15 s, the verify keys): the
+  logos, the intro and the 2D front end (the career menu, the championship select with its Bink video wall) at 59-60
+  fps. In the 3D garage the renderer waited on run-time uam compiles of specialised variants of a 508 KB pixel shader
+  (stage 4, base hash `96bbed7a57e3fd7e`): 47 s each in the emulator ("uam: BLOCKING (a draw waits) run-time variant");
+  the captures say "no hay imagen del juego" meanwhile. The DKSH variant cache (`tools/deko3d_variant_cache.py
+  --generic --list <the SD's pipeline_list.bin> --runtime-log <the run's log> --merge <the SD's deko3d_shaders.bin>`,
+  katamari-nx's recipe) is the answer: 149 pipelines, 412 stage variants.

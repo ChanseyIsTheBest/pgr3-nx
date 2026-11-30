@@ -13,6 +13,7 @@
 #include <rex/audio/audio_driver.h>
 #include <rex/audio/audio_system.h>
 #include <rex/audio/flags.h>
+#include <rex/audio/wma_player.h>
 #include <rex/audio/xma/decoder.h>
 #include <rex/dbg.h>
 #include <rex/logging.h>
@@ -79,6 +80,8 @@ AudioSystem::AudioSystem(runtime::FunctionDispatcher* function_dispatcher)
 
   resume_event_ = rex::thread::Event::CreateAutoResetEvent(false);
   assert_not_null(resume_event_);
+
+  wma_player_ = std::make_unique<WmaPlayer>(this);
 }
 
 AudioSystem::~AudioSystem() {
@@ -154,13 +157,18 @@ void AudioSystem::WorkerThreadMain() {
       auto global_lock = global_critical_region_.Acquire();
       uint32_t client_callback = clients_[index].callback;
       uint32_t client_callback_arg = clients_[index].wrapped_callback_arg;
-      if (client_callback) {  // (UnregisterClient waits for this callback: see there)
+      const HostFrameCallback host_callback = clients_[index].host_callback;  // hexic2-nx (2026-11-04)
+      void* const host_arg = clients_[index].host_arg;
+      if (client_callback || host_callback) {  // (UnregisterClient waits for this callback: see there)
         dispatch_thread_ = std::this_thread::get_id();
         dispatching_client_.store(int(index), std::memory_order_release);
       }
       global_lock.unlock();
 
-      if (client_callback) {
+      if (host_callback) {
+        host_callback(host_arg);
+        dispatching_client_.store(-1, std::memory_order_release);
+      } else if (client_callback) {
         if (diag_pump_count < 10) {
           REXAPU_DEBUG("AudioWorker: dispatching callback {:08X} with arg {:08X} for client {}",
                        client_callback, client_callback_arg, index);
@@ -212,6 +220,10 @@ int AudioSystem::FindFreeClient() {
 void AudioSystem::Initialize() {}
 
 void AudioSystem::Shutdown() {
+  // hexic2-nx (2026-11-04): its thread reads through the file system and pushes into its client, both about to go.
+  if (wma_player_) {
+    wma_player_->Shutdown();
+  }
   if (!worker_running_) {
     return;
   }
@@ -284,6 +296,18 @@ X_STATUS AudioSystem::RegisterClient(uint32_t callback, uint32_t callback_arg, s
   }
 
   return X_STATUS_SUCCESS;
+}
+
+X_STATUS AudioSystem::RegisterHostClient(HostFrameCallback callback, void* arg, size_t* out_index) {
+  // Under one hold of the (recursive) lock: the worker reads a client under it, so it cannot see this one between the two steps and
+  // spend a frame slot on a client with no callback yet, which would never come back.
+  auto global_lock = global_critical_region_.Acquire();
+  const X_STATUS result = RegisterClient(0, 0, out_index);
+  if (XSUCCEEDED(result)) {
+    clients_[*out_index].host_callback = callback;
+    clients_[*out_index].host_arg = arg;
+  }
+  return result;
 }
 
 void AudioSystem::SubmitFrame(size_t index, uint32_t samples_ptr) {
