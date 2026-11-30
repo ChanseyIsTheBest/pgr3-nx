@@ -1579,6 +1579,14 @@ u32 Rr6ShadowSurface(u32 surface) {
   f = (f << 6) | (dword1 & 0x3F);
   RGPU_INFO("[rr6] surface {:08X} not from CreateSurface: {}x{} format {:08X}", surface, (size & 0x1FFF) + 1,
             ((size >> 13) & 0x1FFF) + 1, f);
+  // pgr3-nx (2026-12-01, Geometry Wars' 16x64 render target): the header's words as they are, to tell XDK 2099's
+  // texture header (Common type 3, the fetch constant at +16) from a surface's.
+  RGPU_INFO("[rr6] surface {:08X} words: {:08X} {:08X} {:08X} {:08X} | {:08X} {:08X} {:08X} {:08X} | {:08X} {:08X} {:08X} "
+            "{:08X} | {:08X} {:08X} {:08X} {:08X}", surface, LoadU32(surface), LoadU32(surface + 4), LoadU32(surface + 8),
+            LoadU32(surface + 12), LoadU32(surface + 16), LoadU32(surface + 20), LoadU32(surface + 24),
+            LoadU32(surface + 28), LoadU32(surface + 32), LoadU32(surface + 36), LoadU32(surface + 40),
+            LoadU32(surface + 44), LoadU32(surface + 48), LoadU32(surface + 52), LoadU32(surface + 56),
+            LoadU32(surface + 60));
   return Rr6MakeSurfaceShadow(surface, (size & 0x1FFF) + 1, ((size >> 13) & 0x1FFF) + 1, f,
                               (LoadU32(surface + 48) >> 16) & 3);
 }

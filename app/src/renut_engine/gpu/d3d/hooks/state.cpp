@@ -162,17 +162,8 @@ void Rr6SetDepthStencil(u32 device, u32 surface) {
   native::SetDepthStencilSurface(native::DeviceAt(device), shadow);
   native::Rr6Unbind(old);
 }
-// pgr3-nx (2026-12-01): D3DDevice_GetTexture(device, sampler) for gw.xex (sub_82030368, its 2 sites; default.xex links
-// none): the original reads the device's texture array (+0x30F8, Renut's too), where Renut keeps the shadows; the game's
-// own object, with a reference, as the original returns it.
 void Pgr3SetBlendState_hook(u32 device, u32 index, u32 state) {  // pgr3-nx gw: native::SetBlendState
   native::SetBlendState(native::DeviceAt(device), index, state);
-}
-u32 Rr6GetTexture(u32 /*device*/, u32 sampler) {
-  const u32 texture = sampler < kRr6Samplers ? g_rr6_textures[sampler] : 0;
-  if (texture)
-    native::Rr6AddRefAny(texture);
-  return texture;
 }
 u32 Rr6GetRenderTarget(u32 device, u32 index) {
   const native::Device d = native::DeviceAt(device);
@@ -1058,7 +1049,15 @@ BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DE4B8, D3D_SetViewport_hook);  // D3D_SetV
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DDEE0, D3DDevice_SetScissorRect_hook);  // D3DDevice_SetScissorRect  // rr6-nx: not hooked in this XDK; Katamari 824DDEE0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DB8C8, D3D_SetSurfaceClip_hook);  // D3D_SetSurfaceClip  // rr6-nx: not hooked in this XDK; Katamari 824DB8C8
 BANJO_RENUT_HOOK(sub_823CE288, Rr6SetRenderTarget);  // D3DDevice_SetRenderTarget  // rr6-nx: (dev, index, surface); 7 sites; the bind count in Common, on the surface's shadow; Katamari 824DE868  // pgr3-nx: RR6 sub_82257C78 (D3DDevice_SetRenderTarget by token alignment 0.862)
-BANJO_RENUT_HOOK(sub_820307E8, Rr6SetRenderTarget);  // pgr3-nx gw: gw.xex's twin of sub_823CE288
+// pgr3-nx (2026-12-01, diagnostic for Geometry Wars' 16x64 target): gw.xex's twin of sub_823CE288, raw, so the first
+// binds of an object Renut did not record also log their caller.
+BANJO_RENUT_HOOK_RAW(sub_820307E8) {
+  const u32 surface = ctx.r5.u32;
+  static std::atomic<int> logged{0};
+  if (surface && surface < 0xA0000000u && logged.fetch_add(1) < 8)  // the game's own headers (Renut's records: 0xBB...)
+    RGPU_INFO("[pgr3 gw] SetRenderTarget({}, {:08X}) from lr {:08X}", ctx.r4.u32, surface, u32(ctx.lr));
+  Rr6SetRenderTarget(ctx.r3.u32, ctx.r4.u32, surface);
+}
 BANJO_RENUT_HOOK(sub_823CE620, Rr6SetDepthStencil);  // D3DDevice_SetDepthStencilSurface  // rr6-nx: (dev, surface); 11 sites; Katamari 824DEBD0  // pgr3-nx: RR6 sub_82257FE0 (D3DDevice_SetDepthStencilSurface by token alignment 0.867)
 BANJO_RENUT_HOOK(sub_82030B80, Rr6SetDepthStencil);  // pgr3-nx gw: gw.xex's twin of sub_823CE620
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DE7D0, D3D_SetSurfaceInfo_hook);  // D3D_SetSurfaceInfo  // rr6-nx: not hooked in this XDK; Katamari 824DE7D0
@@ -1073,7 +1072,11 @@ BANJO_RENUT_HOOK(sub_82030010, D3DDevice_SetScissorRect_hook);  // pgr3-nx gw: g
 BANJO_RENUT_HOOK(sub_823CA040, D3DDevice_SetPixelShaderConstantB_hook);  // D3DDevice_SetPixelShaderConstantB (2099)  // pgr3-nx
 BANJO_RENUT_HOOK(sub_823D8E08, Pgr3BeginShaderConstantF4_hook);  // the ring's SET_CONSTANT (2099)  // pgr3-nx
 BANJO_RENUT_HOOK(sub_820305A0, Pgr3SetBlendState_hook);  // D3DDevice_SetBlendState  // pgr3-nx gw: gw.xex only
-BANJO_RENUT_HOOK(sub_82030368, Rr6GetTexture);  // D3DDevice_GetTexture  // pgr3-nx gw: gw.xex only (above)
+// pgr3-nx (2026-12-01): gw.xex's D3DDevice_GetRenderTarget(device, index) (2 sites; default.xex links none): it reads
+// the 2099 device's render targets at +0x30F8 (2099's SetRenderTarget stores there: `addi r11,r28,3134`; Renut keeps
+// its texture slots there). First taken for GetTexture: the game saves render target 0, draws its glow passes and puts
+// it back, so a 16x64 texture became its render target and every frame went there.
+BANJO_RENUT_HOOK(sub_82030368, Rr6GetRenderTarget);  // D3DDevice_GetRenderTarget  // pgr3-nx gw: gw.xex only
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824EFA58, D3DDevice_SetPredication_hook);  // D3DDevice_SetPredication  // rr6-nx: not hooked in this XDK; Katamari 824EFA58
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(unlinked_826411C0, D3DDevice_SetCommandBufferPredication_hook);  // D3DDevice_SetCommandBufferPredication  // rr6-nx: not hooked in this XDK; Katamari 826411C0
 BANJO_RENUT_HOOK(sub_823CA760, Pgr3SetShaderGPRAllocation_hook);  // pgr3-nx: flags 0 (above);  // D3DDevice_SetShaderGPRAllocation  // rr6-nx: Feeding Frenzy pair of sub_820B6258, register 0x0D00 (imm 3328); 3 sites; Katamari 824D4CD8  // pgr3-nx: RR6 sub_8224EDA0 (struct)

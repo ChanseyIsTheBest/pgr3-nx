@@ -220,8 +220,9 @@ The music: `XMPPlayTitlePlaylist` (the radio, WMA through the XMP library's XMsg
   build qword (`0x820E0880`), and the 8 XDK functions the hooks call (`sub_82094AB0` GetCurrentThreadId, ...).
 - gw.xex's image holds 4 shader containers (1 vertex, 3 pixel), added to the dump.
 
-**Where Geometry Wars stands (2026-12-01 03:35): it boots, runs at 60 fps and draws, but its main pass goes to the wrong
-surface; the cabinet fails safely.** The PC runs (`--pgr3_title=gw`), each fix with the run that showed it:
+**Where Geometry Wars stands (2026-12-01 06:15): it runs and draws on the PC (the grid, the ships, the glow, the HUD, the
+menus), and the cabinet's round trip works there.** (At 03:35 its main pass still went to the wrong surface and the
+cabinet failed safely.) The PC runs (`--pgr3_title=gw`), each fix with the run that showed it:
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -229,9 +230,17 @@ surface; the cabinet fails safely.** The PC runs (`--pgr3_title=gw`), each fix w
 | No frame presented | gw.xex links `D3DDevice_Present` (`sub_82032CF8`), unhooked: it read the 2099 device's automatic buffers (+0x3678 / +0x367C) | bound to Renut's Present; `D3DDevice_GetTexture` (`sub_82030368`) to the game's own objects (`Rr6GetTexture`) |
 | Black frames, no blending ("blend 00010001" on every draw) | `D3DDevice_SetBlendState` (`sub_820305A0`, the 2099 layout's +0x2D78) | `native::SetBlendState` (a D3DBLENDSTATE is RB_BLENDCONTROL's word) |
 | The primary ring written from game code | `sub_82037480` (raw packets) and `sub_82037AC0` (INDIRECT_BUFFER + CP_RB_WPTR), indexed by +0x28CC (Renut's viewport X scale) | no-ops; gw's display reset `sub_82040BB0` (the 2099 frame-buffer remake, the +0x28C2 bit 0x40 again) a no-op too (not reached in these runs) |
-| **Open:** the game's draws (92,048 vertices a frame in the attract mode) go to a 16x64 target, black on screen | its render target 0 is `0x40002640`, a surface header in physical memory that Renut's RR6 adapter reads with XDK 2135's layout (`[rr6] surface 40002640 not from CreateSurface: 16x64 format 18280086`); which 2099 function builds it is not found yet (not Reset, not CreateVertexBuffer `sub_820315A0`) | next: log the SetRenderTarget caller and the header's words, then teach `Rr6ShadowSurface` XDK 2099's surface header or hook its creator |
+| The game's draws (92,048 vertices a frame) went to a 16x64 target, black on screen | `sub_82030368` is D3DDevice_GetRenderTarget, not GetTexture: it reads +0x30F8, the 2099 device's render targets (2099's SetRenderTarget stores there; Renut keeps its texture slots there). Bound first to a GetTexture handler, so the game's save-and-restore of render target 0 around its glow passes put a 16x64 texture back as the target (found with a raw SetRenderTarget hook logging the caller and the header's words: `010B0002 ...`, a texture) | bound to `Rr6GetRenderTarget` |
 
-**The cabinet until then (`src/pgr3_title.cpp`):** a relaunch into gw.xex starts the game again instead (the log's
+
+**The cabinet now:** a relaunch into gw.xex runs it (`--pgr3_geometry_wars=false` brings the fail-safe back). Checked on
+the PC (out/pc_runs/gwtrip5): `relaunch_title.txt` naming gw.xex and PGR3's launch byte ('1': Retro Evolved) beside the
+program, gw.xex started into its game; START, the left stick (its menus do not take the D-pad) to "Return to main menu",
+Yes, "Return to PGR3", Yes: `XamLoaderLaunchTitle 'GAME:\default.xex', 2 bytes of launch data` ("GW"), the program
+started again as a new process, which loaded default.xex and its update. The Switch's relaunch is the homebrew
+loader's next load (port 205's): Ryujinx starts NROs without it, so the console tests it.
+
+**The cabinet until 06:10 (the fail-safe, still there):** a relaunch into gw.xex starts the game again instead (the log's
 "[pgr3] starting Project Gotham Racing 3 (default.xex) (relaunch_title.txt: 'gw.xex'; Geometry Wars is not ready in
 this build ...)"), as the console does after a game of Geometry Wars, and removes the launch data left for gw.xex.
 `--pgr3_geometry_wars=true` on the command line runs it (a test switch; the choice is made before the tomls are read).

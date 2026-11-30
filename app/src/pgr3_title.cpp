@@ -54,12 +54,12 @@ bool CommandLineAsksForGeometryWars() {
   return CommandLineHas("--pgr3_title=gw");
 }
 
-// pgr3-nx (2026-12-01): whether the arcade cabinet's launch of gw.xex runs it. Until Geometry Wars draws right here
-// (docs/pgr3-notes.md, "Geometry Wars"), it does not: the cabinet comes straight back to the garage. On with
-// --pgr3_geometry_wars=true on the command line (the cvar below says the same; this choice is made before the tomls
-// are read, so the command line is what counts).
+// pgr3-nx (2026-12-01): whether the arcade cabinet's launch of gw.xex runs it. Off until Geometry Wars drew right here
+// (the cabinet then started PGR3 again); on since its render target, blend state and Present were bound
+// (docs/pgr3-notes.md, "Geometry Wars"). --pgr3_geometry_wars=false on the command line brings the fail-safe back (the
+// choice is made before the tomls are read, so the command line is what counts).
 bool GeometryWarsReady() {
-  return CommandLineHas("--pgr3_geometry_wars=true") || CommandLineHas("--pgr3_geometry_wars=1");
+  return !(CommandLineHas("--pgr3_geometry_wars=false") || CommandLineHas("--pgr3_geometry_wars=0"));
 }
 
 Title Decide() {
@@ -88,7 +88,7 @@ Title Decide() {
       // (relaunch.bin, beside relaunch_title.txt) has no reader then: removed.
       std::remove((rex::filesystem::GetExecutableFolder() / "relaunch.bin").string().c_str());
       title = Title::kGame;
-      why += "; Geometry Wars is not ready in this build (--pgr3_geometry_wars=true runs it): the game again";
+      why += "; --pgr3_geometry_wars=false: the game again (the fail-safe)";
     }
   } else if (CommandLineAsksForGeometryWars()) {
     title = Title::kGeometryWars;
