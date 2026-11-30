@@ -254,6 +254,9 @@ set(RENUT_SOURCES
     src/cpu/blur_microbench.cpp
     # pgr3-nx (2026-11-30): Katamari's stage diagnostic and its movie hook (src/cpu/katamari_wmv_ffmpeg.cpp, at
     # Katamari's addresses) are not built; this game's movies are Bink (docs/pgr3-notes.md, "Movies").
+    # pgr3-nx (2026-12-01, the user: "Bink -> H.265 ... please do this"): kameo-nx's Bink hook on this game's Bink library:
+    # the movies the installer made H.265 (NAME.bik.hevc[.lz4b]) decoded by NVDEC on the Switch (nxvideo, below).
+    src/cpu/pgr3_bink_hevc.cpp
     # katamari-nx: the native copies of hot game functions (banjo_hot_guest.cpp and its shards), from this game's PC
     # profile (docs/katamari-notes.md, "Hot functions"): src/cpu/hot/localized.txt and hand.txt.
     src/cpu/banjo_hot_guest.cpp

@@ -292,7 +292,13 @@ void XmpApp::PlayActiveSong() {
     return;
   }
   const std::string path = rex::string::to_utf8(active_playlist_->songs[active_song_index_]->file_path);
-  rex::filesystem::Entry* entry = kernel_state_->file_system()->ResolvePath(path);
+  // pgr3-nx (2026-12-01, the user: "WMA -> Opus ... please do this"): an Ogg Opus stand-in NAME.opus beside the song
+  // (tools/pgr3_music_opus.py: NAME.wma.opus, NAME.mp3.opus) is played in its place (the player knows it by "OggS");
+  // the game only hands XMP the names its playlists list, so a game folder with the stand-ins can leave the songs out.
+  rex::filesystem::Entry* entry = kernel_state_->file_system()->ResolvePath(path + ".opus");
+  if (!entry) {
+    entry = kernel_state_->file_system()->ResolvePath(path);
+  }
   rex::filesystem::File* opened = nullptr;
   if (!entry || XFAILED(entry->Open(rex::filesystem::FileAccess::kFileReadData, &opened)) || !opened) {
     REXKRNL_WARN("[xmp] {}: cannot open the song", path);

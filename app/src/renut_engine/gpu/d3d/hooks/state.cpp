@@ -634,12 +634,21 @@ std::mutex g_occlusion_mutex;
 struct OcclusionPair {
   u32 pair = 0;
   bool ended = false;
+  // pgr3-nx (2026-12-01, OcclusionLatest): the ended pairs this query object had before, newest first. A game that
+  // issues the same query every frame and reads it before issuing it again (PGR3's sun glare) would never find its
+  // newest pair in: under Renut the render thread and the GPU run a frame or two behind the game.
+  u32 older[3] = {};
+  u32 older_count = 0;
 };
 std::unordered_map<u32, OcclusionPair> g_occlusion_queries;  // by query object; g_occlusion_mutex
 u32 g_occlusion_next = 0;
 std::atomic<uint64_t> g_occlusion_counts[4];  // answered with a count above 0, with 0, not in yet, without a pair
+// pgr3-nx (2026-12-01): host samples per guest sample of each pair's draws (the render thread's
+// g_occlusion_draw_ratio at its END; 0: no draw between, taken as 1).
+std::atomic<float> g_occlusion_ratio[kOcclusionPairs];
 }  // namespace
 bool g_occlusion_query_open = false;  // render thread: between a BEGIN and its END (draw.cpp keeps such draws)
+float g_occlusion_draw_ratio = 0.0f;  // render thread: render/draw.cpp's BindTargets, inside a query (pgr3-nx)
 
 bool RealOcclusionOn() {
 #if defined(PLUME_DEKO3D)
@@ -700,7 +709,17 @@ void NoteOcclusionIssue(u32 query, u32 flags) {
       const u32 pair = g_occlusion_next++ % kOcclusionPairs;
       auto *w = const_cast<uint64_t *>(words) + size_t(pair) * 4;  // both reports' value and timestamp words
       w[0] = w[1] = w[2] = w[3] = 0;
-      g_occlusion_queries[query] = OcclusionPair{pair, false};
+      OcclusionPair next{pair, false};
+      // pgr3-nx (2026-12-01): the query's earlier pairs kept, newest first (OcclusionLatest); OcclusionSamples (Gears)
+      // reads only the newest, as before.
+      if (const auto it = g_occlusion_queries.find(query); it != g_occlusion_queries.end()) {
+        const OcclusionPair &was = it->second;
+        if (was.ended)
+          next.older[next.older_count++] = was.pair;
+        for (u32 i = 0; i < was.older_count && next.older_count < 3; ++i)
+          next.older[next.older_count++] = was.older[i];
+      }
+      g_occlusion_queries[query] = next;
       index = pair * 2;
     } else {  // END
       const auto it = g_occlusion_queries.find(query);
@@ -713,8 +732,65 @@ void NoteOcclusionIssue(u32 query, u32 flags) {
   const bool begin = (flags & 2) != 0;
   render_thread::Queue([index, begin] {
     OcclusionReportLocked(index);
+    // pgr3-nx (2026-12-01): the units of the pair's count, from the targets its draws went to (BindTargets).
+    if (begin)
+      g_occlusion_draw_ratio = 0.0f;
+    else
+      g_occlusion_ratio[index / 2].store(g_occlusion_draw_ratio, std::memory_order_release);
     g_occlusion_query_open = begin;
   });
+}
+
+// pgr3-nx (2026-12-01, the user: "please fix the sun glare"; renut_occlusion_real): the newest of a query object's
+// pairs (its last BEGIN / END, then up to three before it) that the GPU has written both reports of, its count in
+// guest samples (divided by g_occlusion_ratio: the render scale squared and the host's samples per pixel over the
+// guest's). False when none is in yet (a GetData hook answers "not ready", S_FALSE, as the console's D3D does while
+// its GPU has not written the counts) or real queries are off. Unlike OcclusionSamples (Gears: the newest pair or
+// visible), a game reading a query each frame before it issues it again gets a count a frame or two old.
+bool OcclusionLatest(u32 query, u32 &samples) {
+  if (!RealOcclusionOn())
+    return false;
+  const volatile uint64_t *words = g_occlusion_words.load(std::memory_order_acquire);
+  if (!words)
+    return false;
+  u32 pairs[4];
+  u32 count = 0;
+  {
+    std::lock_guard lock(g_occlusion_mutex);
+    const auto it = g_occlusion_queries.find(query);
+    if (it != g_occlusion_queries.end()) {
+      if (it->second.ended)
+        pairs[count++] = it->second.pair;
+      for (u32 i = 0; i < it->second.older_count; ++i)
+        pairs[count++] = it->second.older[i];
+    }
+  }
+  bool in = false;
+  for (u32 i = 0; i < count && !in; ++i) {
+    const volatile uint64_t *w = words + size_t(pairs[i]) * 4;
+    if (!w[1] || !w[3])
+      continue;
+    const uint64_t a = w[0], b = w[2];
+    if (b < a)
+      continue;
+    float ratio = g_occlusion_ratio[pairs[i]].load(std::memory_order_acquire);
+    if (!(ratio > 0.0f))
+      ratio = 1.0f;
+    samples = u32(std::min(double(b - a) / double(ratio) + 0.5, double(0xFFFFFFFFu)));
+    g_occlusion_counts[samples ? 0 : 1].fetch_add(1, std::memory_order_relaxed);
+    in = true;
+  }
+  if (!in)
+    g_occlusion_counts[count ? 2 : 3].fetch_add(1, std::memory_order_relaxed);
+  static std::atomic<uint32_t> calls{0};
+  const uint32_t n = calls.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (n <= 4 || n % 2000 == 0)
+    RGPU_INFO("[renut] occlusion queries (renut_occlusion_real, OcclusionLatest), so far: {} with the GPU's count ({} "
+              "of them 0 samples), {} not in yet, {} never ended; this one {:08X}: {}",
+              g_occlusion_counts[0].load() + g_occlusion_counts[1].load(), g_occlusion_counts[1].load(),
+              g_occlusion_counts[2].load(), g_occlusion_counts[3].load(), query,
+              in ? fmt::format("{} samples", samples) : std::string("not in"));
+  return in;
 }
 
 // The samples GetData reads for an issued query: the GPU's count once both reports are in, else the fallback.

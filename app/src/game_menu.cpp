@@ -394,8 +394,9 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   for (int i = 0; i < kMenuLanguages; ++i)
     languages.push_back(Q(kMenuLanguageNames[i], kMenuLanguageKeys[i]));
   add(T_LANGUAGE, "language", true, languages, 0, Tr(H_LANGUAGE));
-  add(T_FRAMERATE, "frame_cap", false, {Q("30 fps", "30"), Q("60 fps", "60"), Q(Tr(C_OFF), "Off")}, 0,
-      Tr(H_FRAMERATE));
+  // pgr3-nx (2026-12-01): "Game" first, the default: the game's own presentation interval (katamari_keys.cpp).
+  add(T_FRAMERATE, "frame_cap", false,
+      {Q("Game", "Game"), Q("30 fps", "30"), Q("60 fps", "60"), Q(Tr(C_OFF), "Off")}, 0, Tr(H_FRAMERATE));
   add(T_HANDHELD, "banjo_renut_render_height_handheld", false,
       {C("960x540", "540", "540"), C("1024x576", "576", "576"), C("1088x612", "612", "612"),
        C("1152x648", "648", "648"), C("1216x684", "684", "684"), C("1280x720", "720", "720")},
@@ -803,7 +804,7 @@ void GameMenuDialog::Apply(Setting& s) {
     return;  // read at start: written for the next one
   const Choice& c = s.choices[size_t(s.value)];
   if (s.key == "frame_cap") {
-    BlurSetFrameCapLive(c.raw == "Off" ? 0 : std::atoi(c.raw.c_str()));
+    BlurSetFrameCapLive(c.raw == "Off" ? 0 : c.raw == "Game" ? -2 : std::atoi(c.raw.c_str()));  // pgr3-nx: -2 "Game"
     return;
   }
   if (s.key == "menu_font") {  // the atlas made again before the next frame, with this font

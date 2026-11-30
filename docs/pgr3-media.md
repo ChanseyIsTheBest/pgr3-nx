@@ -54,8 +54,40 @@ own Bink decoder, this game's Bink version to check) and the music to Opus (abou
 -35 MB for the MP3: the player is the port's own now, so an `NAME.opus` beside `NAME.wma` read by it would be the
 simplest stand-in; the SDK's FFmpeg has no Opus decoder, libopus is in the base for .xmo).
 
-## Not done yet
+## The music as Opus (2026-12-01, the user: "WMA -> Opus ... please do this")
 
-No file was re-encoded or packed: the PC and Switch runs come first. Free disk on D: was 9.4 GB on 2026-12-01 03:40
-(the other ports' too), short for a whole re-encoded copy of the game folder (the guide's rule: never pack a linked
-folder in place).
+- `tools/pgr3_music_opus.py GAME OUT --kbps 96`: every song as `NAME.wma.opus` / `NAME.mp3.opus`, Ogg Opus made by
+  ffmpeg's libopus, 48 kHz stereo VBR at 96 kbit/s (the WMA are 160 kbit/s WMA v2, the MP3 256 kbit/s); a file whose
+  Opus is not smaller would stay as it is (none). 209 songs, 1,123.2 MB -> 656.1 MB (-467 MB). The first set, 112 kbit/s
+  for the WMA and 128 for the MP3, gave 770.9 MB; the user expected more and chose 96 ("just go with 96kb its fine").
+  Signal-to-distortion against the WMA's own decode (ffmpeg `asdr`, `Layer1\HardRock\LittleSister.wma`, whole song):
+  18.4 / 17.4 dB at 96 against 19.7 / 18.8 dB at 112 (a perceptual codec is not judged by it: a check that nothing
+  broke, not a listening test).
+- The player: `XmpApp::PlayActiveSong` (sdk/src/kernel/xam/apps/xmp_app.cpp) opens `NAME.opus` when it is there, else
+  `NAME`; `WmaPlayer::PlaySong` sees `OggS` and plays it with `PlayOggOpus` (sdk/src/audio/wma_player.cpp): the Ogg
+  pages, the OpusHead's channels and pre-skip, each packet decoded by the audio library's own libopus wrapper
+  (`xmo_opus.h`: static libopus on the Switch; libopus-0.dll beside renut.exe on a PC, silence without it), through the
+  same resampler and ring as WMA and MP3. The game only hands XMP the names its `TitlePlaylists.ini` lists, so no file
+  system kind was needed: a stand-in is a plain file and the original can be left out.
+
+## The movies as H.265 (2026-12-01, the user: "Bink -> H.265 ... please do this")
+
+- `tools/pgr3_movies_hevc.py GAME OUT`: `tools/bik_hevc_pack.py` (kameo-nx's ladder: NVENC, CQ 32 down until the mean
+  PSNR reaches 40 dB; kept Bink when the H.265 needs 90 % of the video or more), each checked (`--check`: every byte
+  outside the video data as it was, every tag in place, the PSNR), then ZXC-packed (`out/zxcb_pack.exe`, level 7, 512 KB
+  blocks) as `NAME.bik.hevc.lz4b`. 43 movies, 638.9 MB -> 215.9 MB: 41 H.265 (intro.bik 181.5 -> 63.7 MB, mean PSNR
+  40.9 dB, worst sampled frame 34.3 dB), 2 kept Bink (`awaiting_transmission.bik`, `awaiting_small.bik`: 99 % and 93 %).
+- The player: kameo-nx's Bink hook (app/src/cpu/pgr3_bink_hevc.cpp, credit kameo-nx, blur-nx, rr6-nx, culdcept-nx) on
+  this game's Bink library: the raw hook on the video decode `sub_824F9E48` (Kameo's `sub_8270FF98`: the same
+  BINKFRAMEBUFFERS), the bulk copy of its only caller `sub_824F3188` off. A tagged frame is decoded from H.265 into
+  Bink's own frame buffers (the Switch's NVDEC through nxvideo; `pgr3_hevc_nvdec = false` decodes in software, for
+  Ryujinx); an untagged frame (a movie left Bink) goes to Bink. The PC build has no H.265 decoder: a folder with the
+  stand-ins shows those movies blank there (the plain disc folder is the PC's).
+
+## The packed game folder (2026-12-01, the user: "zxc compress movies and L4Z compress everything else anyways")
+
+`tools/pgr3_pack_game.py GAME MOVIES MUSIC DEST` makes the folder an installer would: the movies' stand-ins (ZXC), the
+songs' stand-ins (originals left out), default.xex, gw.xex and the update's .xexp as they are, files under 64 KB as they
+are, and everything else LZ4-packed (`tools/lz4b_pack.py`, HC 9, 256 KB blocks) whether it saves or not, the user's
+choice over the guide's 95 % rule. Kept files are hard links. Made at D:\projectgothamracing3\game_packed (game data:
+never committed or shared): 6.0 GB -> 5.0 GB (with the 96 kbit/s music). LZ4 on 383 files: 4,594.3 MB -> 4,463.1 MB (-131 MB, 97.1 %).

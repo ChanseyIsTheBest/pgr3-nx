@@ -689,6 +689,13 @@ inline bool ChainReuseOn() {
 // sasrt_gpu_diag_export_order, which reads it earlier in the file (rr6-nx, 2026-11-09).
 extern std::atomic<uint64_t> g_sasrt_game_frames;
 
+// pgr3-nx (2026-12-01, renut_occlusion_real's units; d3d/hooks/state.cpp): BindTargets records, inside an occlusion
+// query, the host samples per guest sample of the targets the query's draws go to.
+namespace native {
+extern bool g_occlusion_query_open;
+extern float g_occlusion_draw_ratio;
+}  // namespace native
+
 namespace {
 
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_lean_diagnostics): whether the per-draw diagnostic counts are kept (their lines are
@@ -2899,6 +2906,17 @@ bool BindTargets(const Targets &t, bool depth_writes = true, u32 color_write_mas
   if (g_bound.framebuffer != framebuffer) {
     State().command_list->setFramebuffer(framebuffer);
     g_bound.framebuffer = framebuffer;
+  }
+  // pgr3-nx (2026-12-01, renut_occlusion_real): inside an occlusion query (false outside real queries), how many host
+  // samples one guest sample of these targets is: the render scale on each axis times the host's samples per pixel
+  // over the guest's (the header's MSAA field; msaa_level can make it fewer). A game that compares the count with an
+  // area of its own (PGR3's sun glare) reads it in the console's samples (d3d/hooks/state.cpp, OcclusionLatest).
+  if (native::g_occlusion_query_open) [[unlikely]] {
+    if (const HostSurface *ref = t.color_count ? t.colors[0] : t.depth) {
+      const float scale = t.scale.Factor();
+      const uint32_t guest = 1u << std::min<uint32_t>((ref->info_word >> 16) & 3, 2);
+      native::g_occlusion_draw_ratio = scale * scale * float(uint32_t(ref->samples)) / float(guest);
+    }
   }
   return true;
 }

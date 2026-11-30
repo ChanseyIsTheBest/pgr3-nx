@@ -66,6 +66,7 @@
 // banjo-nx (2026-10-20, from sa2-nx): the SDK's Switch core layout (sdk/src/system/xthread.cpp).
 extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_mask, int others_preferred);
 void renutFrameLimit();  // katamari_keys.cpp: the player's frame_cap
+void renutSetPresentationInterval(uint32_t interval);  // katamari_keys.cpp (pgr3-nx): frame_cap "Game"
 extern std::atomic<uint64_t> g_banjo_game_frames;  // katamari_keys.cpp: game frames swapped (D3DDevice_Swap_hook)
 
 // Port 169 (from fnxf_xiii): see D3DDevice_Swap_hook. Accuracy, so off by default.
@@ -434,6 +435,10 @@ bool InitializeTitleDevice(native::Device d, u32 present_parameters) {
   for (u32 i = 0; i < 41; ++i)
     d.SetW(kDeviceOffsetTitleMinusOne + i * 4, 0xFFFFFFFFu);
 
+  // pgr3-nx (2026-12-01): the game's PresentationInterval (D3DPRESENT_PARAMETERS +52; PGR3 sub_821B53A8 stores 2 there)
+  // for frame_cap "Game" (katamari_keys.cpp): Renut presents at the display's pace whatever the game asks.
+  if (present_parameters)
+    renutSetPresentationInterval(LoadGuestU32(present_parameters + 52));
   return !present_parameters || InitializePresentationParameters(d, present_parameters);
 }
 
@@ -685,9 +690,44 @@ u32 Pgr3EndZPass_hook(u32 /*device_va*/) {
 // GetData sub_823D6288(query, data, size, flags) reads the reports back. Renut has no GPU occlusion queries, so each
 // query is answered as D3D answers it itself when its device has no reports (its first branch: the device flag +0x28C1
 // bit 0x04): 1 sample, data[1..3] 0, S_OK. A known difference: the glare's occlusion is not measured.
-void Pgr3QueryIssue_hook(u32 /*query*/, u32 /*flags*/) {}
-u32 Pgr3QueryGetData_hook(u32 /*query*/, u32 data, u32 size, u32 /*flags*/) {
-  if (u8 *out = data && size >= 4 ? GuestPtr<u8>(data) : nullptr) {
+// pgr3-nx (2026-12-01, the user: "please fix the sun glare"): with renut_occlusion_real (deko3d: the Switch and
+// Ryujinx; on in pgr3_switch_defaults.toml), real counts. The query object (XDK 2099, sub_823D6100 / sub_823D6288):
+// the device at +0, type 9 at +4 (occlusion), its state at +16 (2 issued BEGIN, 1 END), the fence at +20; Issue's
+// flags bit 2 BEGIN, bit 1 END, as the base's NoteOcclusionIssue reads them. GetData with 16 bytes fills {ZPass,
+// ZFail, StencilFail, Total}, each the END block minus the BEGIN block (Xenos's ZPD report words, two halves each),
+// S_OK; S_FALSE with {1, 0, 0, 1} while the GPU has not written them. The game's glare (sub_822926E0, a query per
+// glare source, read with GetData(query, data, 16, 0) before the query is issued again) skips a source on S_FALSE
+// (its last visibility stays), skips the count when Total is 1, and otherwise takes ZPass over the area it expected
+// in samples (computed from the screen size before BEGIN). So here: ZPass = the GPU's samples passed in the console's
+// samples (OcclusionLatest), Total 0 (not counted: there is no such counter; the game tests it only against 1),
+// ZFail and StencilFail 0. The count is a frame or two older than the console's (one frame); without real queries
+// (the PC) the answer is the one above.
+void Pgr3QueryIssue_hook(u32 query, u32 flags) {
+  if (!native::RealOcclusionOn())
+    return;
+  if (u8 *q = GuestPtr<u8>(query); q && (flags & 3)) {
+    *reinterpret_cast<be_u32 *>(q + 16) = (flags & 2) ? 2u : 1u;  // as D3D's Issue
+    native::NoteOcclusionIssue(query, flags);
+  }
+}
+u32 Pgr3QueryGetData_hook(u32 query, u32 data, u32 size, u32 /*flags*/) {
+  u8 *out = data && size >= 4 ? GuestPtr<u8>(data) : nullptr;
+  if (native::RealOcclusionOn()) {
+    const u8 *q = GuestPtr<u8>(query);
+    if (q && *reinterpret_cast<const be_u32 *>(q + 4) == 9u) {
+      u32 samples = 0;
+      const bool in = native::OcclusionLatest(query, samples);
+      if (out) {
+        *reinterpret_cast<be_u32 *>(out) = in ? samples : 1u;
+        if (size >= 16) {
+          std::memset(out + 4, 0, 8);
+          *reinterpret_cast<be_u32 *>(out + 12) = in ? 0u : 1u;
+        }
+      }
+      return in ? 0u : 1u;  // S_OK, S_FALSE
+    }
+  }
+  if (out) {
     *reinterpret_cast<be_u32 *>(out) = 1u;
     if (size >= 16)
       std::memset(out + 4, 0, 12);

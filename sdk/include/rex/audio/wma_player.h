@@ -55,6 +55,8 @@ class WmaPlayer {
   void PlaySong(const Reader& read, const std::string& name, uint64_t generation);
   // pgr3-nx (2026-12-01): an MPEG audio file (Project Gotham Racing 3's front-end music is MP3 in title playlists).
   void PlayMpegAudio(const Reader& read, const std::string& name, uint64_t generation);
+  // pgr3-nx (2026-12-01): an Ogg Opus stand-in of a song (NAME.wma.opus / NAME.mp3.opus, tools/pgr3_music_opus.py).
+  void PlayOggOpus(const Reader& read, const std::string& name, uint64_t generation);
   void DrainRing(uint64_t generation);
   // False when this song is no longer the current one.
   bool WaitForRoom(uint64_t generation);

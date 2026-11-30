@@ -208,7 +208,7 @@
 82423168 PC profile (prof1): 39 samples, 252 instructions
 82156DA0 PC profile (prof1): 39 samples, 98 instructions
 82422E28 PC profile (prof1): 38 samples, 207 instructions
-8226DD28 PC profile (prof1): 38 samples, 57 instructions
+8226DD28 off PC profile (mlv1: one byte 0xFF against 0x7F, a NaN sign, 3 passes in a row); (prof1): 38 samples, 57 instructions
 82157558 PC profile (prof1): 37 samples, 110 instructions
 822186E0 PC profile (prof1): 37 samples, 474 instructions
 82263078 PC profile (prof1): 37 samples, 142 instructions
@@ -239,7 +239,7 @@
 821C7090 PC profile (prof1): 29 samples, 184 instructions
 821CE1E0 PC profile (prof1): 29 samples, 75 instructions
 823A88F0 PC profile (prof1): 29 samples, 546 instructions
-8227C300 PC profile (prof1): 29 samples, 374 instructions
+8227C300 off PC profile (mlv1: one byte 0x7F against 0xFF, a NaN sign, 3 passes in a row); (prof1): 29 samples, 374 instructions
 8247A170 PC profile (prof1): 29 samples, 76 instructions
 82500DA0 PC profile (prof1): 28 samples, 291 instructions
 822926E0 PC profile (prof1): 28 samples, 574 instructions
@@ -675,7 +675,7 @@
 822776A0 PC profile (prof1): 2 samples, 74 instructions
 822867C0 PC profile (prof1): 2 samples, 122 instructions
 822875A0 PC profile (prof1): 2 samples, 79 instructions
-822882E8 PC profile (prof1): 2 samples, 149 instructions
+822882E8 off PC profile (pgr3-nx 2026-12-01, the guard in the city runs: one byte 0x7F against 0xFF, a NaN sign, 3 passes in a row, 12 times); (prof1): 2 samples, 149 instructions
 8228C1D0 PC profile (prof1): 2 samples, 83 instructions
 822A1C58 PC profile (prof1): 2 samples, 233 instructions
 8217F730 PC profile (prof1): 2 samples, 147 instructions
@@ -796,7 +796,7 @@
 823A0EF0 PC profile (prof1): 1 samples, 145 instructions
 823E1AE0 PC profile (prof1): 1 samples, 42 instructions
 823E2B40 PC profile (prof1): 1 samples, 68 instructions
-824F3188 PC profile (prof1): 1 samples, 360 instructions
+824F3188 off PC profile (pgr3-nx 2026-12-01: Bink's frame function; its direct call into the video decode would skip app/src/cpu/pgr3_bink_hevc.cpp's raw hook); (prof1): 1 samples, 360 instructions
 821592E0 PC profile (prof1): 1 samples, 52 instructions
 821CE328 PC profile (prof1): 1 samples, 40 instructions
 8221F698 PC profile (prof1): 1 samples, 141 instructions

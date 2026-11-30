@@ -36,6 +36,12 @@ if ($LASTEXITCODE -ne 0) { throw "XenosRecomp (early-alpha dump) failed" }
 Remove-Item Env:\BANJO_HLSL_DUMP_ONLY
 & $py (Join-Path $root "tools\renut_early_alpha.py") $early
 if ($LASTEXITCODE -ne 0) { throw "renut_early_alpha.py failed" }
+# pgr3-nx (2026-12-01, the user: "fix this shader compiler issue please"): the pixel shader 807A8326331013D0 (never seen
+# drawn) is one loop of a switch whose cases fall through into each other; SPIRV-Cross copied each case's whole tail into
+# it (51,000 lines of GLSL) and uam ran 29 minutes without finishing. tools/pgr3_no_fallthrough.py ends each case of
+# that switch with a jump to the next case's label (`pc = N; continue;`, the same order of work): 3,608 lines, 2 s.
+& $py (Join-Path $root "tools\pgr3_no_fallthrough.py") $early --hash 807a8326331013d0
+if ($LASTEXITCODE -ne 0) { throw "pgr3_no_fallthrough.py failed" }
 $env:BANJO_HLSL_OVERRIDE = $early
 $env:BANJO_DEKO3D_SPIRV_DIR = $spirv
 & $exe $dump (Join-Path $work "shader_cache_deko3d.cpp") $common

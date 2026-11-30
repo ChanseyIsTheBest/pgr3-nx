@@ -181,6 +181,11 @@ banjo_renut_tags_check = 256
 # its check runs clean: the PC (out/pc_runs/striped1: a London race, 56-60 fps, no error) and Ryujinx (out/emu_runs/ryu3,
 # 480 s: no error, no thread stuck, the same picture). The other three threading keys have nothing to act on here.
 kernel_handle_lookup_striped = true
+# pgr3-nx (2026-12-01, the user: "please fix the sun glare"): the glare's occlusion queries counted on the GPU (deko3d's
+# samples-passed reports, the base's port 395 with PGR3's Issue / GetData hooks, d3d/hooks/device.cpp): what the game
+# sees of the sun measured as on the 360, a frame or two later than the console's one frame. false: every query reads
+# "1 sample", the glare's occlusion not measured.
+renut_occlusion_real = true
 banjo_renut_fur_shells_percent = 75
 banjo_renut_portrait_fur_shells_percent = 50
 banjo_renut_portrait_msaa_samples = 2

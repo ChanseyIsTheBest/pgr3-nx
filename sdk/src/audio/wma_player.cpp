@@ -18,6 +18,8 @@
 #include <rex/logging.h>
 #include <rex/memory.h>
 
+#include "xmo_opus.h"  // pgr3-nx (2026-12-01): Ogg Opus stand-ins of the songs (PlayOggOpus)
+
 extern "C" {
 #include "libavcodec/avcodec.h"
 #include "libavutil/mem.h"
@@ -473,11 +475,137 @@ void WmaPlayer::PlayMpegAudio(const Reader& read, const std::string& name, uint6
   DrainRing(generation);
 }
 
+// pgr3-nx (2026-12-01, the user: "WMA -> Opus ... please do this"): an Ogg Opus stand-in of a song (NAME.wma.opus /
+// NAME.mp3.opus, made by tools/pgr3_music_opus.py; XmpApp::PlayActiveSong opens it in place of NAME): the Ogg pages,
+// the OpusHead's channel count and pre-skip, then each audio packet decoded by the audio library's libopus wrapper
+// (xmo_opus.h: 48 kHz, interleaved float; linked in on the Switch, libopus-0.dll beside the program on a PC, silence
+// without it), through the same resampler and ring as WMA and MP3. The OpusTags packet and granule positions are not
+// read (the song plays to its last packet; the encoder's end trim, under 20 ms, is played).
+void WmaPlayer::PlayOggOpus(const Reader& read, const std::string& name, uint64_t generation) {
+  namespace opus = rex::audio::xmo_opus;
+  std::vector<uint8_t> buf;
+  size_t pos = 0;
+  uint64_t offset = 0;
+  bool eof = false;
+  const auto fill = [&](size_t need) {
+    while (buf.size() - pos < need && !eof) {
+      if (pos) {
+        buf.erase(buf.begin(), buf.begin() + std::ptrdiff_t(pos));
+        pos = 0;
+      }
+      const size_t at = buf.size();
+      buf.resize(at + 65536);
+      const size_t got = read(buf.data() + at, 65536, offset);
+      buf.resize(at + got);
+      offset += got;
+      eof = got == 0;
+    }
+    return buf.size() - pos >= need;
+  };
+  in_left_.assign(1, 0.0f);
+  in_right_.assign(1, 0.0f);
+  position_ = 1.0;
+  step_ = 48000.0 / double(kOutputRate);
+  opus::Decoder* decoder = nullptr;
+  int channels = 0;
+  uint64_t packets = 0;
+  uint32_t pre_skip = 0;
+  uint64_t decoded_samples = 0;
+  bool bad = false;
+  std::vector<uint8_t> packet;
+  std::vector<float> pcm(5760 * 2), left(5760), right(5760);
+  const auto started = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::duration waited{};
+  const auto handle = [&]() {
+    if (packets == 0) {  // OpusHead
+      if (packet.size() < 19 || std::memcmp(packet.data(), "OpusHead", 8) != 0) {
+        REXAPU_WARN("[xmp] {}: an Ogg file whose first packet is not an OpusHead", name);
+        bad = true;
+        return;
+      }
+      channels = packet[9];
+      pre_skip = uint32_t(packet[10]) | uint32_t(packet[11]) << 8;
+      decoder = opus::Create(channels >= 2 ? 2 : 1);
+      if (!decoder) {
+        REXAPU_WARN("[xmp] {}: no libopus here: the song plays as silence", name);
+      }
+      REXAPU_INFO("[xmp] {}: Ogg Opus, {} channels, pre-skip {}", name, channels, pre_skip);
+    } else if (packets > 1 && decoder) {  // packet 1 is OpusTags
+      const int n = opus::Decode(decoder, packet.data(), int(packet.size()), pcm.data(), 5760);
+      if (n > 0) {
+        const uint32_t skip = std::min<uint32_t>(pre_skip, uint32_t(n));
+        pre_skip -= skip;
+        const uint32_t count = uint32_t(n) - skip;
+        const size_t ch = channels >= 2 ? 2 : 1;
+        for (uint32_t i = 0; i < count; ++i) {
+          left[i] = pcm[size_t(i + skip) * ch];
+          right[i] = pcm[size_t(i + skip) * ch + (ch - 1)];
+        }
+        decoded_samples += count;
+        if (count) {
+          const auto before = std::chrono::steady_clock::now();
+          Resample(left.data(), right.data(), count, generation);
+          waited += std::chrono::steady_clock::now() - before;
+        }
+      }
+    }
+    ++packets;
+  };
+  bool current = true;
+  while (!bad && (current = generation_.load(std::memory_order_acquire) == generation)) {
+    if (!fill(27)) {
+      break;
+    }
+    const uint8_t* h = buf.data() + pos;
+    if (std::memcmp(h, "OggS", 4) != 0) {
+      REXAPU_WARN("[xmp] {}: not an Ogg page at byte {}", name, offset - (buf.size() - pos));
+      break;
+    }
+    const size_t segments = h[26];
+    if (!fill(27 + segments)) {
+      break;
+    }
+    h = buf.data() + pos;
+    size_t body = 0;
+    for (size_t i = 0; i < segments; ++i) {
+      body += h[27 + i];
+    }
+    if (!fill(27 + segments + body)) {
+      break;
+    }
+    h = buf.data() + pos;
+    const uint8_t* lacing = h + 27;
+    const uint8_t* data = h + 27 + segments;
+    size_t at = 0;
+    for (size_t i = 0; i < segments && !bad; ++i) {
+      packet.insert(packet.end(), data + at, data + at + lacing[i]);
+      at += lacing[i];
+      if (lacing[i] < 255) {  // a packet ends here (one continued on the next page goes on there)
+        handle();
+        packet.clear();
+      }
+    }
+    pos += 27 + segments + body;
+  }
+  if (decoder) {
+    opus::Destroy(decoder);
+  }
+  const double busy_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started - waited).count();
+  REXAPU_INFO("[xmp] {}: {:.1f} s of audio decoded (Opus), {:.0f} ms reading and decoding{}", name,
+              double(decoded_samples) / 48000.0, busy_ms, current ? "" : " (stopped)");
+  DrainRing(generation);
+}
+
 void WmaPlayer::PlaySong(const Reader& read, const std::string& name, uint64_t generation) {
   {
     uint8_t magic[4] = {};
-    if (read(magic, 4, 0) == 4 &&
-        (std::memcmp(magic, "ID3", 3) == 0 || (magic[0] == 0xFF && (magic[1] & 0xE0) == 0xE0))) {
+    const bool have = read(magic, 4, 0) == 4;
+    if (have && std::memcmp(magic, "OggS", 4) == 0) {  // pgr3-nx: an Opus stand-in (PlayOggOpus)
+      PlayOggOpus(read, name, generation);
+      return;
+    }
+    if (have && (std::memcmp(magic, "ID3", 3) == 0 || (magic[0] == 0xFF && (magic[1] & 0xE0) == 0xE0))) {
       PlayMpegAudio(read, name, generation);
       return;
     }

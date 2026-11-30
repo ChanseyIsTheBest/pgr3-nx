@@ -4,8 +4,9 @@
 # Samples per pixel of edge smoothing (MSAA): 1 (off, the default), 2 or 4. More gives smoother edges and more GPU work.
 msaa_level = 1
 
-# Frame rate cap: "Off" (the game's own, as on the Xbox 360) or "30".
-frame_cap = "Off"
+# Frame rate cap: "Game" (the game's own pace: PGR3 at 30 frames a second as on the Xbox 360, Geometry Wars at
+# the display's), "Off" (up to the display's 60: smoother, PGR3's speed motion blur weaker) or a number.
+frame_cap = "Game"
 
 # Language: 1 = English, 3 = German, 4 = French, 5 = Spanish, 6 = Italian (the PAL disc's own languages).
 user_language = 1
