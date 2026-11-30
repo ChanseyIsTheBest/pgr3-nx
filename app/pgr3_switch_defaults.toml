@@ -177,6 +177,10 @@ banjo_renut_smaa_after_ps = "1A2FBF8FB0530BB6"
 # the replay-inherit line and the tags check's line never print: 0 of 0, and 0 chunks changed without a mark.
 ultimate_renut_replay_inherit_same = false
 banjo_renut_tags_check = 256
+# pgr3-nx (2026-12-01, the porting prompt's step 7 k): handle lookups 259,671 a second, 36 found the lock taken (census1);
+# its check runs clean: the PC (out/pc_runs/striped1: a London race, 56-60 fps, no error) and Ryujinx (out/emu_runs/ryu3,
+# 480 s: no error, no thread stuck, the same picture). The other three threading keys have nothing to act on here.
+kernel_handle_lookup_striped = true
 banjo_renut_fur_shells_percent = 75
 banjo_renut_portrait_fur_shells_percent = 50
 banjo_renut_portrait_msaa_samples = 2

@@ -292,3 +292,19 @@ the running executable).
   `.xpr`, `.pk2`, `.gm3`) hold none (out/shader_scan.py, 2026-12-01); the game also assembles shaders at run time (18 vertex
   shaders, `sub_821DA180` builds containers), which the PC runs capture into the dump (313 now): areas not played may
   still lack some on the Switch until a PC run has seen them.
+
+## Machine copies (2026-12-01, the porting prompt's step 6)
+
+- The profile: the PC build's sampler (`banjo_pc_profile_s = 10`, `banjo_pc_profile_top = 300`, out/pc_runs/prof1: 160 s,
+  the front end to a London race): 1,160 guest functions sampled. The hottest a second of the whole run: `sub_82412BF8`
+  2.2 %, `sub_82410420` 1.9 %, `sub_821B0AA8` 1.6 %, `sub_82478FF0` 1.3 %, `sub_822291F0` 1.1 % (4.7 % of the main
+  thread's samples); a flat profile.
+- `tools/pc_hot_bulk.py --min-samples 1 --write app/src/cpu/hot/localized_bulk.txt`: 860 taken (left out: 27 hooked,
+  261 small, 9 tiny leaves, 2 with raw guest access, 1 calling longjmp). No hand-written native (none without a console
+  profile).
+- The PC verify (`tools/run_pc_verify.ps1`, out/pc_runs/verify1, 360 s to the race): 858 of 860 reached, 270.5 M calls
+  compared, two copies differed and are marked `off` in the list: `sub_82287B20` and `sub_823E2C50`, each one byte
+  written 0x7F where the generated original writes 0xFF (a NaN's sign: x86's default NaN is negative, the Xenon's and
+  the A57's positive), 3 passes in a row each. The other self-checks: 0 differences (the r1 mirror after 981 M calls,
+  1.15 G loads folded, 27.5 M stack forwards, the flush-mode flow).
+- Not yet: a Ryujinx (ARM) profile for a second batch, and the eligible-functions batches with no profile.
