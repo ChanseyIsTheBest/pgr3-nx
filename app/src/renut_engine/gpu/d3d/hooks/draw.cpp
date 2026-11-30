@@ -754,6 +754,10 @@ BANJO_RENUT_UNHOOKED_HOOK_RAW(sub_BeginIndexedVertices) {
   ctx.r3.u64 = 0;
 }
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824F3248, D3DDevice_ClearF_hook);  // D3DDevice_ClearF  // rr6-nx: not hooked in this XDK; Katamari 824F3248
+// pgr3-nx (2026-12-01): XDK 2099's ClearF, sub_823D5158(device, flags, rect, color vector, f1 z, r8 stencil): Clear
+// (sub_823D5818) calls it with those registers, and the game calls it itself (4 sites: the 3D scenes' clears). Unhooked,
+// it cleared through the ring (nothing reads it here) and wrote the 2099 device's flag bytes over Renut's window offset.
+BANJO_RENUT_HOOK(sub_823D5158, D3DDevice_ClearF_hook);  // D3DDevice_ClearF  // pgr3-nx
 BANJO_RENUT_HOOK(sub_823D5818, D3DDevice_Clear_hook);  // D3DDevice_Clear  // rr6-nx: Zuma pair of sub_821287F8; 4 sites; Katamari 824F3370  // pgr3-nx: RR6 sub_82253D50 (struct)
 BANJO_RENUT_HOOK(sub_82032348, D3DDevice_Clear_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D5818
 BANJO_RENUT_HOOK(sub_823CEF68, D3DDevice_Resolve_hook);  // D3DDevice_Resolve  // rr6-nx: Zuma pair of sub_82134138; 14 sites; Katamari 824F12B8  // pgr3-nx: RR6 sub_82258980 (D3DDevice_Resolve by token alignment 0.963 between its paired neighbours)
@@ -764,6 +768,31 @@ BANJO_RENUT_UNHOOKED_HOOK(unlinked_821E17C0, D3DDevice_EndTiling_hook);  // D3DD
 // the targets at TilingSurfaces +0x31B0, where the zones put N&B's fields; the game calls it at 0x8271E62C) and
 // EndTiling (sub_824F0150: sig 0.66/0.36, resolves through Resolve sub_824F12B8; called at 0x8272F2E0..0x8272F384),
 // with their full arguments read from the registers (the float argument takes r8's place: ClearStencil is r9).
+// pgr3-nx (2026-12-01): Project Gotham Racing 3 draws its frame with predicated tiling, which Ridge Racer 6 never
+// did. XDK 2.0.2099's BeginTiling sub_823D85A8 (Katamari's sub_824EFBC8 by shape, 0.61) and EndTiling sub_823D88D0
+// (sub_824F0150, 0.70) take XDK 2.0.5632's full public forms: the game's calls (sub_821D78A8) pass Flags r4 = 0,
+// Count r5, rects r6, colour r7, Z f1, stencil r9; and ResolveFlags r4 = 0, rects r5 = 0, the destination r6, colour
+// r7 = 0, Z f1, stencil r9 = 0, parameters r10 = 0. Unhooked, EndTiling ran D3D's own tile replay on Renut's device
+// and spun on a lock Renut's device does not hold (sub_823D0A00, +0x2900): the front end hung after its first frame.
+BANJO_RENUT_HOOK_RAW(sub_823D85A8) {
+  static std::atomic<uint32_t> logged{0};
+  if (logged.fetch_add(1, std::memory_order_relaxed) < 6) {
+    const u32 count = ctx.r5.u32, rects = ctx.r6.u32;
+    std::string text;
+    for (u32 i = 0; i < count && i < 8 && rects; ++i)
+      text += fmt::format(" ({},{})-({},{})", i32(LoadU32(rects + i * 16)), i32(LoadU32(rects + i * 16 + 4)),
+                          i32(LoadU32(rects + i * 16 + 8)), i32(LoadU32(rects + i * 16 + 12)));
+    RGPU_INFO("[pgr3] BeginTiling flags {:X} count {} rects {:08X}:{} colour {:08X} z {} stencil {}", ctx.r4.u32, count,
+              rects, text, ctx.r7.u32, ctx.f1.f64, ctx.r9.u32);
+  }
+  BeginTilingImpl(ctx.r3.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r4.u32, float(ctx.f1.f64), ctx.r9.u32);
+}
+BANJO_RENUT_HOOK_RAW(sub_823D88D0) {
+  // The destination is the game's own XDK 2099 texture: Renut keeps it under rr6-nx's shadow, as the Resolve hook and
+  // Swap map theirs (the frame resolved to the game's address was never the one Swap presented: black captures).
+  ctx.r3.u64 = EndTilingImpl(ctx.r3.u32, true, ctx.r4.u32, ctx.r5.u32, native::Rr6TextureShadow(ctx.r6.u32),
+                             ctx.r7.u32, float(ctx.f1.f64), ctx.r9.u32, ctx.r10.u32);
+}
 BANJO_RENUT_UNHOOKED_HOOK_RAW(unlinked_824EFBC8) {  // rr6-nx: not in this XDK; Katamari 824EFBC8
   BeginTilingImpl(ctx.r3.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r4.u32, float(ctx.f1.f64), ctx.r9.u32);
 }

@@ -1,0 +1,40 @@
+# pgr3-nx: Geometry Wars (gw.xex): function boundaries found by tools/gw_sweeps.py (the pointer and gap sweeps on its tree), each with its evidence.
+
+[functions]
+
+# Code pointers into unclaimed gaps, stored in data (vtables, callback tables) or built in code (lis/addi:
+# callbacks passed at run time), accepted by tools/pointer_fixpoint.py pass 1: the scratch listing fits
+# in the gap (or continues only into a registered function it branches to: "then the registered tail"),
+# ends in a terminator and reads no register that is undefined at a function entry. The comment says
+# where the pointer is stored ("pointer at") or built ("built at", inside the code range).
+"0x8205C550" = { }  # 6 instructions, built at 0x8205C588
+"0x82076248" = { }  # 2 instructions, pointer at 0x8200A480
+"0x82076250" = { }  # 2 instructions, pointer at 0x8200A484
+"0x82076258" = { }  # 2 instructions, pointer at 0x8200A488
+"0x82076260" = { }  # 2 instructions, pointer at 0x8200A48C
+"0x8207ADA8" = { }  # 2 instructions, pointer at 0x8200A6F4
+"0x8207ADB8" = { }  # 2 instructions, pointer at 0x8200A718
+"0x8207ADC8" = { }  # 2 instructions, pointer at 0x8200A720
+"0x8207ADD8" = { }  # 2 instructions, pointer at 0x8200A728
+"0x8207CC40" = { }  # 2 instructions, pointer at 0x8200A75C (+1 more)
+"0x8207CC48" = { }  # 2 instructions, pointer at 0x8200A7D8
+"0x8207CC50" = { }  # 2 instructions, pointer at 0x8200A7DC
+"0x8207CC58" = { }  # 2 instructions, pointer at 0x8200A6F8 (+1 more)
+"0x8207CC78" = { }  # 2 instructions, pointer at 0x8200A800
+"0x82091FD8" = { }  # 2 instructions, pointer at 0x8200A498 (+7 more)
+"0x82093DC8" = { }  # 4 instructions, built at 0x82093E50
+"0x820A7F90" = { }  # 1 instructions, pointer at 0x820165E4
+"0x820BCBE8" = { }  # 40 instructions, pointer at 0x82014B78 (+13 more)
+
+# Complete functions in unclaimed gaps without a pointer the pointer sweep sees (tools/gap_sweep.py pass 1): the scratch listing fits in the gap (or continues only into a registered tail it branches
+# to), ends in a terminator, reads no register that is undefined at a function entry. First case:
+# 0x82689770, the first PC boot's "Call to invalid or unregistered function".
+"0x820591DC" = { }  # 1 instructions, gap sweep
+"0x820752EC" = { }  # 1 instructions, gap sweep
+"0x820A8210" = { }  # 2 instructions, gap sweep
+"0x820A8388" = { }  # 2 instructions, gap sweep
+"0x820A91E0" = { }  # 3 instructions, gap sweep
+"0x820ABA90" = { }  # 1 instructions, gap sweep
+"0x820BA6B0" = { }  # 16 instructions, gap sweep
+"0x820BEAF0" = { }  # 1 instructions, gap sweep
+"0x820D0488" = { }  # 25 instructions, gap sweep

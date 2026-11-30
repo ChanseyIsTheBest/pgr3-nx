@@ -530,6 +530,7 @@ bool TilingBoundSurfaces(Device device);
 // What D3D does with a resource the device stops using: it is busy until the
 // current fence (a recorded buffer's resource list is the GPU's; left out).
 void TagResourceFence(Device device, u32 resource, bool read_fence);
+void TagBufferFence2099(Device device, u32 resource);  // pgr3-nx: an XDK 2099 vertex / index buffer (fence at +4)
 // D3D's InvalidateConstants (0x82634B90) and its waiting variant (0x82640010,
 // D3DDevice_BlockUntilIdle).
 void InvalidateConstants(Device device);

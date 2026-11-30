@@ -233,7 +233,7 @@ u32 D3DDevice_GetStreamSource_hook(u32 device, u32 stream, mapped_u32 offset, ma
   u32 bytes = 0;
   if (buffer) {
     const u32 fetch = d.W(native::off::TextureFetch + (95 - stream) * 8);
-    bytes = fetch - native::GpuAddress(GuestPtr<const be_u32>(buffer)[6]);
+    bytes = fetch - native::GpuAddress(GuestPtr<const be_u32>(buffer)[3]);  // pgr3-nx: XDK 2099, +0x0C
     AddRefResource(buffer);
   }
   if (offset)
@@ -281,8 +281,9 @@ void D3DDevice_SetVertexFetchConstant_hook(u32 device, u32 reg, u32 vertex_buffe
   d.TouchRange(constant, 24);  // banjo-nx (2026-10-26, banjo_renut_tags)
   d.SetW(constant, native::Insert(d.W(constant), 1, 0, 2));
   d.Dirty(3, u64(1) << (31 - slot));
-  d.SetW(constant + part * 8, native::GpuAddress(u32(vb[6]) + offset));
-  d.SetW(constant + part * 8 + 4, native::Insert(u32(vb[7]) - offset, 1, 28, 2));
+  // pgr3-nx: XDK 2099's vertex buffer has its fetch constant at +0x0C (words 3 and 4; d3d.h VertexBuffer)
+  d.SetW(constant + part * 8, native::GpuAddress(u32(vb[3]) + offset));
+  d.SetW(constant + part * 8 + 4, native::Insert(u32(vb[4]) - offset, 1, 28, 2));
 }
 
 // The boolean and integer shader constants (D3DDevice_Set{Vertex,Pixel}
@@ -502,6 +503,42 @@ void D3D_CleanupGprAllocationSetup_hook(u32 device) {
 // [0x826414C0]
 void D3DDevice_SetScreenExtentQueryMode_hook(u32 device, u32 mode) {
   native::SetScreenExtentQueryMode(native::DeviceAt(device), mode);
+}
+
+// pgr3-nx (2026-12-01): XDK 2.0.2099's one setter of the boolean shader constants, sub_823CA040(device, register,
+// const BOOL*, count): one array of 256 (the vertex shader's 0-127, the pixel shader's 128-255) from the 2099 device's
+// +0x2790, its pending bit 63 of the third mask. Every call the game makes starts at 0 or 28 (vertex).
+void Pgr3SetShaderConstantB_hook(u32 device, u32 start, mapped_u32 data, u32 count) {
+  if (start >= 128)
+    SetShaderConstantsB(device, 0x2790, start - 128, data, count);
+  else
+    SetShaderConstantsB(device, 0x2780, start, data, count);
+}
+
+// pgr3-nx (2026-12-01): XDK 2.0.2099's sub_823D8E08(device, pixel, register, count): float constants set through the
+// command ring. It writes a SET_CONSTANT packet header for count registers (index ((register - pixel * 256) * 4) &
+// 0x7FC) and returns where the caller writes their count * 16 bytes (the game's three callers: a 4x4 matrix at c0 or
+// c64 of the vertex shader). The ring is not read here, so the caller writes them into the device's own constants
+// instead, marked pending as a setter marks them: the draws that follow read them there.
+u32 Pgr3BeginShaderConstantF4_hook(u32 device, u32 pixel, u32 start, u32 count) {
+  native::Device d = native::DeviceAt(device);
+  const u32 reg = (start - pixel * 256) & 0x1FF;
+  const bool ps = reg >= 256;
+  const u32 r = reg & 255;
+  if (!d || !count || r + count > 256) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 4)
+      RGPU_WARN("[pgr3] BeginShaderConstantF4: device {:08X} pixel {} register {} count {}: out of range", device,
+                pixel, start, count);
+    return d ? device + 0x780 : 0;  // the vertex shader's c0.. as scratch (never seen)
+  }
+  const u32 base = device + u32(offsetof(d3d::Device, m_Constants)) +
+                   u32(ps ? offsetof(d3d::Constants, PixelShaderF) : offsetof(d3d::Constants, VertexShaderF));
+  uint64_t groups = 0;
+  for (u32 g = r / 4; g <= (r + count - 1) / 4; ++g)
+    groups |= uint64_t(1) << (63 - g);
+  d.Dirty(ps ? 1 : 0, groups);
+  return base + r * 16;
 }
 
 // void D3DDevice_UnsetAll(D3DDevice*) [0x82634C10]
@@ -1009,6 +1046,16 @@ BANJO_RENUT_HOOK(sub_820307E8, Rr6SetRenderTarget);  // pgr3-nx gw: gw.xex's twi
 BANJO_RENUT_HOOK(sub_823CE620, Rr6SetDepthStencil);  // D3DDevice_SetDepthStencilSurface  // rr6-nx: (dev, surface); 11 sites; Katamari 824DEBD0  // pgr3-nx: RR6 sub_82257FE0 (D3DDevice_SetDepthStencilSurface by token alignment 0.867)
 BANJO_RENUT_HOOK(sub_82030B80, Rr6SetDepthStencil);  // pgr3-nx gw: gw.xex's twin of sub_823CE620
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824DE7D0, D3D_SetSurfaceInfo_hook);  // D3D_SetSurfaceInfo  // rr6-nx: not hooked in this XDK; Katamari 824DE7D0
+// pgr3-nx (2026-12-01): XDK 2.0.2099's SetPredication sub_823D84D8(device, mask) (Katamari's sub_824EFA58 by shape,
+// 0.56: the mask stored, the predication packet 0xC0015000 written to the ring); the game calls it between its tiles.
+BANJO_RENUT_HOOK(sub_823D84D8, D3DDevice_SetPredication_hook);  // D3DDevice_SetPredication  // pgr3-nx
+// pgr3-nx (2026-12-01): XDK 2099 setters the game calls that write the 2099 device's layout (found by the 3D front
+// end's zero-width scissor and stray window offset): SetScissorRect (Katamari's 824DDEE0 by shape; it wrote +0x3220
+// and +0x2D04), the boolean constants (above), the ring's float constants (above).
+BANJO_RENUT_HOOK(sub_823CDAD8, D3DDevice_SetScissorRect_hook);  // D3DDevice_SetScissorRect  // pgr3-nx
+BANJO_RENUT_HOOK(sub_82030010, D3DDevice_SetScissorRect_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CDAD8
+BANJO_RENUT_HOOK(sub_823CA040, Pgr3SetShaderConstantB_hook);  // D3DDevice_SetShaderConstantB (2099)  // pgr3-nx
+BANJO_RENUT_HOOK(sub_823D8E08, Pgr3BeginShaderConstantF4_hook);  // the ring's SET_CONSTANT (2099)  // pgr3-nx
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824EFA58, D3DDevice_SetPredication_hook);  // D3DDevice_SetPredication  // rr6-nx: not hooked in this XDK; Katamari 824EFA58
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(unlinked_826411C0, D3DDevice_SetCommandBufferPredication_hook);  // D3DDevice_SetCommandBufferPredication  // rr6-nx: not hooked in this XDK; Katamari 826411C0
 BANJO_RENUT_HOOK(sub_823CA760, D3DDevice_SetShaderGPRAllocation_hook);  // D3DDevice_SetShaderGPRAllocation  // rr6-nx: Feeding Frenzy pair of sub_820B6258, register 0x0D00 (imm 3328); 3 sites; Katamari 824D4CD8  // pgr3-nx: RR6 sub_8224EDA0 (struct)

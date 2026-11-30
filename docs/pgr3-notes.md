@@ -158,7 +158,63 @@ d3d/ are either in the base already (ports 43-47) or RR6's own diagnostics. Then
 | Exit C000008F (an inexact result) on the audio worker, in the game's XAudio mixer (sub_8241B728 ...) 7 s in | `XHostThread::Execute` never seeded its context's FPSCR from the host (`InitHost`, which XThread::Execute does): the guest's first flush-mode switch wrote `csr \| FlushMask` over 0, an MXCSR with FTZ / DAZ and every exception unmasked | `sdk/src/system/xthread.cpp`: the host thread's context starts from the host's word (handoff for the base: rr6-nx and kameo-nx masked the exception per game) |
 | The shader dump found 0 of the executable's 332 containers | `tools/renut_shader_dump.py` checked 0x11 headers only (port 410 had added the 0x0E magic, not its layout) | rr6-nx's 0x0E check (`IsContainer0E`): 105 vertex, 227 pixel, 305 distinct (handoff) |
 | `[FATAL] Call to invalid or unregistered function at guest address 0x00400000` from `sub_823D04E8` while the front end loaded a car | XDK 2.0.2099's ring-segment allocator calls the allocator D3D keeps in the device (+0x3524, context +0x3528); Renut's device holds Katamari's fields there | hooked (`Pgr3RingSegment_hook`, hooks/device.cpp): space made as BeginRingBig makes it, success returned. Katamari's counterpart (sub_824DF5F8) and RR6's (sub_8225A9D8) are unhooked there |
+| The front end stopped after its first frames (the game thread spinning in KfAcquireSpinLock; audio went on) | **predicated tiling**, which Ridge Racer 6 never used: EndTiling `sub_823D88D0` (unhooked) ran D3D's own tile replay (`sub_823DFEE0`) on Renut's device and took a spin lock at device +0x2900 that Renut's device never frees (`sub_823D0A00`; found with `tools/hang_dump.ps1`, the PDB and llvm-symbolizer) | BeginTiling `sub_823D85A8` / EndTiling `sub_823D88D0` bound to the base's raw Katamari forms (the game's calls pass Katamari's full public arguments), SetPredication `sub_823D84D8` to its hook |
+| No frame presented or captured ("no hay imagen del juego") | the game swaps its own front buffer, an XDK 2099 texture; Renut keeps those under rr6-nx's shadow | the Swap hook maps it as the Resolve hook does (`native::Rr6TextureShadow`) |
+| 18 run-time vertex shaders missing ("not in the shader cache"), 30,588 draws skipped in 10 s | they read NORMAL2, which the vertex input table had no location for; DXC refused the mixed explicit / implicit locations | `RENUT_VERTEX_INPUT_NORMAL2` (shader_common.h): NORMAL2 at location 29, free while POSITION5-7 are off (on here; a base handoff, off there) |
+| The 3D front end (1024x600, a 7e3 HDR target, about 3,300 draws a frame) presented black; its draws had the host viewport "-16384 96 1024 600" and the scissor "0 96 0 600" (zero width) | nine XDK 2099 functions the game calls were unhooked and wrote the 2099 device layout over Renut's (Katamari's): SetScissorRect `sub_823CDAD8` (it wrote +0x3220 and +0x2D04 / +0x2D08: in Renut's layout the window offset), the one boolean-constant setter `sub_823CA040` (registers 0-255 from 2099's +0x2790), float constants written into the ring `sub_823D8E08` (a SET_CONSTANT packet the game fills: the vertex shader's matrices at c0 / c64; nothing reads the ring here), InsertFence `sub_823D1280`, IsFencePending `sub_823D12B8`, InsertCallback `sub_823D1498`, SynchronizeToPresentationInterval `sub_823CAC48`, Acquire / ReleaseThreadOwnership `sub_823D59A8` / `sub_823D59E8` (found by `tools/pgr3/d3d_entries.py`: unhooked functions of the D3D range the game calls, and `tools/pgr3/offset_users.py`: 2099 offsets) | bound: Renut's handlers, `Pgr3SetShaderConstantB_hook` (vertex 0-127, pixel 128-255), `Pgr3BeginShaderConstantF4_hook` (returns the device's own constants, `m_Constants` +0x780 / +0x1780, marked pending, for the caller to fill), `Pgr3InsertFence_hook`; gw.xex's twins where it links them (3). That was not all: the window offset was still -16384 |
+| ... the same, with the nine bound | XDK 2099 keeps flag bytes at device +0x28C0-0x28C2, where Renut (Katamari's layout) keeps PA_SC_WINDOW_OFFSET, and a word at +0x28C8 (Renut's window scissor). D3DDevice_Reset `sub_823D5938` (the game calls it once, `sub_821B51F0`) remakes D3D's frame buffers (`sub_823DC520`), which sets +0x28C2 bit 0x40: window offset x bit 14 (-16384) for the rest of the run, the scissor cut to nothing. Others the game calls set the same bytes: ClearF `sub_823D5158` (4 sites; Clear calls it too), BeginZPass / EndZPass `sub_823D8BE0` / `sub_823D8D70` (the scene renderer `sub_8229EFC0`; EndZPass ran D3D's tile replay), the occlusion query's Issue `sub_823D6100` (+512 inside each query) and GetData `sub_823D6288` (found with `tools/pgr3/offset_users.py` for +0x28C0-0x28C8 and `tools/pgr3/reach.py`: which of their writers the game reaches through unhooked functions) | bound: ClearF to Renut's handler (the same registers), `Pgr3Reset_hook` (S_OK: Renut presents the game's own front buffer), BeginZPass / EndZPass no-ops (each draw drawn once, whole), the query: Issue a no-op, GetData answered as D3D answers with no reports (1 sample, S_OK; **a known difference**: the sun glare's occlusion is not measured) |
+
+**The calling convention (2026-12-01, the tree with every hook):** `tools/cc_entry_census.py`: "pointer-reached functions
+reading v0 or v32-v63 on entry (must be none): none". `tools/cc_exit_census.py`: 3,112 indirect call sites, 4 with an
+EXIT_DEAD register read after the call, all value-independent: `sub_823D9DE8`'s three (r0) are the operand of the
+unconditional trap `twi 31,r0,22` at its end; `sub_8233DFC8`'s r11 follows a call to `sub_8247C080` (the CRT's exit:
+`sub_8247BF10`, atexit handlers then `sub_824F0C18`), which never returns. The liveness ABI options stay as the base has
+them.
 
 The boot: the Bizarre Creations, Microsoft Game Studios and Dolby logos and the intro (Bink, the game's own decoder:
 the executable has `BINK` / `BINKDATA` sections), then the front end: `UI\Movies\in_world.bik`, the cube maps, the cars.
 The music: `XMPPlayTitlePlaylist` (the radio, WMA through the XMP library's XMsg calls).
+
+## Geometry Wars: Retro Evolved (gw.xex) (2026-12-01)
+
+**How the game starts it and how it returns (read from both executables' code):**
+
+- PGR3: the garage's arcade cabinet offers "PLAY GEOMETRY WARS 1" and "2" (`IDS_GARAGE_PLAY_ARCADE1/2`; the dialogs
+  `IDS_GEOMETRY_WARS1/2`: "Your progress will now be saved"). `sub_823750B8` saves (`sub_822C8C18`), sets one byte of
+  launch data (`XamLoaderSetLaunchData`, from `0x82004700` for one, `0x820DBC4C` for the other) and calls
+  `sub_823C78F8("GAME:\gw.xex", 0)` -> `XamLoaderLaunchTitle`.
+- gw.xex reads the launch data at its start (`sub_820C9520`: `XamLoaderGetLaunchData`); to quit it sets two bytes of
+  launch data, "GW" (`0x82014884`, `sub_820BE5B8` / `sub_820BE6E8`), and launches `GAME:\default.xex` (`sub_820295C0`;
+  the string at `0x82014890`). Its `xstart` ends in `XamLoaderTerminateTitle`.
+- PGR3 at its start reads the launch data back (the garage).
+
+**How the port runs both (one program):**
+
+- Code generation: `app/gw/gw_manifest.toml` / `gw_config.toml` (project "gw", the base's no-audit keys, no register
+  diet), `tools/gw_codegen.py` (the generator into `app/generated_gw`, then the names both trees define given a `gw_`
+  prefix: the 236 save / restore helpers and `xstart`; `PPCImageConfig` / `PPCFuncMappings` as `Gw*`). gw's code range
+  `0x82020000-0x820DE30C` does not meet default.xex's (`0x82150000-`), so the `sub_` names never collide (the tool
+  checks). The title update's `gw.xexp` (4 KB) applies: version 0.0.5.4. No post-codegen pass on gw's tree (they are
+  optimisations, written for the main tree).
+- Sweeps (`tools/gw_sweeps.py`, the base's two sweep tools pointed at gw's tree): pointer sweep 18, gap sweep 9
+  (`app/gw/gw_overrides.toml`); `built_ptr_scan` 0. A this-adjusting thunk's tail target (`0x82075140`, the same XDK
+  code as default.xex's `0x824131F0`) declared by hand. The first run stopped on `0x8205C550` before the sweeps; the
+  sweep found it.
+- Build: `gw_recomp` (an OBJECT library of `app/generated_gw` with its own PCH), linked into the program
+  (`PGR3_GEOMETRY_WARS`, ON), with the game modules' generated-code flags.
+- At start `src/pgr3_title.cpp` chooses the executable: `relaunch_title.txt` beside the program (written by the
+  loader, read once and removed), else `--pgr3_title=gw` on the command line (tests), else the game. The app gives the
+  runtime that executable's image (`GwPPCImageConfig`) and XEX path (`OnLoadXexImage`).
+- The switch (`sdk/src/kernel/xam/xam_info.cpp`, `xam_relaunch_titles`, "gw.xex" here): a XamLoaderLaunchTitle of a
+  carried executable, or of default.xex from it, leaves the launch data in `relaunch.bin` and the name in
+  `relaunch_title.txt` beside the program and starts the program again: on the Switch through the homebrew loader's
+  next load (port 205's path, sims3-nx's), on the PC as a new process with the same command line. Ryujinx starts an
+  NRO without the homebrew loader, so the switch itself is a console test.
+- Renut: gw.xex links the same Direct3D (D3D9 2.0.2099.6). `tools/xdk_sigmatch.py`'s struct table of this port's bound
+  hooks finds 247 of 255 in gw.xex once each (not linked there: DrawIndexedVertices, DrawVerticesUP, Begin/EndVertices,
+  SetIndices, the index buffer's Lock / Unlock, ArrayTexture UnlockRect); its ring-segment allocator is `sub_820379F8`.
+  `tools/gw_renut_hooks.py` gives each hook line a twin at gw's address (248), and makes the data the hooks read from
+  the image a choice on the running executable: the state tables (`0x820E02A8` / `0x820E0738`), the caps table
+  (`0x820016D8`) and format table (`0x82001460`, the same bytes), the VdGlobalDevice import slot (`0x82000514`), the
+  build qword (`0x820E0880`), and the 8 XDK functions the hooks call (`sub_82094AB0` GetCurrentThreadId, ...).
+- gw.xex's image holds 4 shader containers (1 vertex, 3 pixel), added to the dump.

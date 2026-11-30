@@ -1159,6 +1159,19 @@ void InitializeStateTables(Device device) {
   }
 }
 
+// pgr3-nx (2026-12-01): an XDK 2.0.2099 buffer (d3d.h VertexBuffer / IndexBuffer: every one of Project Gotham Racing
+// 3's is the game's own) keeps its fence at +4, as the XDK's SetIndices stamps it (sub_823CDE30: `stw r9,4(r3)` with
+// the device's fence word); +8 is its BaseFlush. The buffer locks (hooks/resource.cpp LockBuffer2099) wait on it.
+void TagBufferFence2099(Device device, u32 resource) {
+  auto *header = GuestPtr<be_u32>(resource);
+  if (!header)
+    return;
+  if (const u32 fence = device.W(off::FenceTag)) {
+    if (u32(header[1]) != fence)
+      header[1] = fence;
+  }
+}
+
 void TagResourceFence(Device device, u32 resource, bool read_fence) {
   auto *header = GuestPtr<be_u32>(resource);
   if (!header)
@@ -1248,13 +1261,14 @@ void TagResourceFence(Device device, u32 resource, bool read_fence) {
   if (const auto *buffer = GuestPtr<const be_u32>(vertex_buffer)) {
     // Stream n is VertexFetch[17 - n], in fetch constant (95 - n) / 3.
     const u32 fetch = off::VertexFetch + (17 - stream) * 8;
-    device.SetW(fetch, GpuAddress(u32(buffer[6]) + offset));
-    device.SetW(fetch + 4, u32(buffer[7]) - offset);
+    // pgr3-nx: XDK 2099's vertex buffer has its fetch constant at +0x0C (words 3 and 4; d3d.h VertexBuffer)
+    device.SetW(fetch, GpuAddress(u32(buffer[3]) + offset));
+    device.SetW(fetch + 4, u32(buffer[4]) - offset);
     device.Dirty(kPendingFetch, FetchBit((95 - stream) / 3));
   }
   const u32 previous = device.W(off::StreamSources + stream * 4);
   if (previous)
-    TagResourceFence(device, previous, false);
+    TagBufferFence2099(device, previous);  // pgr3-nx: XDK 2099 buffer
   device.SetW(off::StreamSources + stream * 4, vertex_buffer);
   const u32 dwords = stride >> 2;
   device.SetB(off::StreamStrides + stream, u8(dwords));
@@ -1267,7 +1281,7 @@ void TagResourceFence(Device device, u32 resource, bool read_fence) {
   if (!device)
     return;
   if (const u32 previous = device.W(off::IndexBuffer))
-    TagResourceFence(device, previous, false);
+    TagBufferFence2099(device, previous);  // pgr3-nx: XDK 2099 buffer
   device.SetW(off::IndexBuffer, index_buffer);
 }
 

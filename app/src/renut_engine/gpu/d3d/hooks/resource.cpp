@@ -775,16 +775,28 @@ u32 LockResource_hook(u32 resource, u32 /*type*/, u32 mip_lock, u32 base_address
 
 // void *D3DVertexBuffer_Lock(D3DVertexBuffer*, UINT OffsetToLock, UINT SizeToLock,
 //     DWORD Flags) [0x8263D5E8]: the whole buffer.
-u32 D3DVertexBuffer_Lock_hook(u32 buffer, u32 /*offset*/, u32 /*size*/, u32 flags) {
-  const u32 base = LoadU32(buffer + 0x18) & ~3u;
-  return LockResource(buffer, 0, base, 0, base, LoadU32(buffer + 0x1C) & 0x3FFFFFC, flags);
+// pgr3-nx (2026-12-01): XDK 2.0.2099's buffer lock (sub_823D4498 as its buffers' Locks call it): wait on the fence at
+// +4 (d3d_native_state.cpp TagBufferFence2099), and touch nothing past the 20-byte header. Katamari's LockResource
+// took +8 for the fence (2099's BaseFlush, 0xFFFF0000) and kept the written range at +0x14, the first word after a
+// 2099 buffer's header: every lock of one of the game's buffers wrote into the next heap block (the front end's next
+// heap free read 0x015E015F, index data, and stopped the PC build). The range D3D would flush from the CPU cache
+// (BaseFlush) is left alone: the host has no GPU caches over guest memory, and Renut's store cards see the writes.
+static u32 LockBuffer2099(u32 buffer, u32 address) {
+  if (const u32 fence = LoadU32(buffer + 4))
+    native::BlockOnFence(native::GlobalDevice(), fence);
+  return address;
+}
+
+u32 D3DVertexBuffer_Lock_hook(u32 buffer, u32 /*offset*/, u32 /*size*/, u32 /*flags*/) {
+  // pgr3-nx: XDK 2099's header (d3d.h VertexBuffer: the fetch constant at +0x0C)
+  return LockBuffer2099(buffer, LoadU32(buffer + d3d::kVertexBufferFetchOffset) & ~3u);
 }
 
 // void *D3DIndexBuffer_Lock(D3DIndexBuffer*, UINT OffsetToLock, UINT SizeToLock,
 //     DWORD Flags) [0x8263D6F8]
-u32 D3DIndexBuffer_Lock_hook(u32 buffer, u32 /*offset*/, u32 /*size*/, u32 flags) {
-  const u32 base = LoadU32(buffer + 0x18);
-  return LockResource(buffer, 0, base, 0, base, LoadU32(buffer + 0x1C), flags | 2);
+u32 D3DIndexBuffer_Lock_hook(u32 buffer, u32 /*offset*/, u32 /*size*/, u32 /*flags*/) {
+  // pgr3-nx: XDK 2099's header (d3d.h IndexBuffer: the address at +0x0C)
+  return LockBuffer2099(buffer, LoadU32(buffer + d3d::kIndexBufferAddressOffset));
 }
 
 // D3D::LockSurface(D3DBaseTexture*, ArrayIndex, Level, Flags, DWORD *pAddress,
@@ -917,8 +929,9 @@ void D3D_UnlockResource_hook(u32 resource, u32 /*base_address*/, u32 mip_address
 }
 
 // void D3DVertexBuffer_Unlock(D3DVertexBuffer*) [0x8263D638]
-void D3DVertexBuffer_Unlock_hook(u32 buffer) {
-  D3D_UnlockResource_hook(buffer, LoadU32(buffer + 0x18) & ~3u, 0);
+void D3DVertexBuffer_Unlock_hook(u32 /*buffer*/) {
+  // pgr3-nx (2026-12-01): an XDK 2099 buffer keeps no lock count or written ranges Renut tracks (LockBuffer2099):
+  // nothing to undo. Katamari's unlock wrote +0x14 / +0x18, past the 20-byte header.
 }
 
 // void D3DSurface_UnlockRect(D3DSurface*) [0x8263ED78]
@@ -1640,8 +1653,8 @@ u32 Rr6IndexBufferLock(u32 buffer, u32 offset, u32 size, u32 flags) {
 // rr6-nx: the index buffer's Unlock (sub_82254EB8: `lwz r4,12(r3); li r5,0; b sub_82254AA0`). The game's own code takes 0x1000
 // from Common, stamps +8 and writes cache-flush packets to the ring, each by XDK 2135's layout: on Renut's header that is
 // other fields, and the ring packets ran over into the records heap (o1heapAllocate crashed entering the first race).
-void Rr6IndexBufferUnlock(u32 buffer) {
-  D3D_UnlockResource_hook(buffer, LoadU32(buffer + 0x18), 0);
+void Rr6IndexBufferUnlock(u32 /*buffer*/) {
+  // pgr3-nx (2026-12-01): nothing to undo for an XDK 2099 buffer (D3DVertexBuffer_Unlock_hook's note).
 }
 
 // Lock2DSurface (texture, face, level, locked, rect, flags): the target of the texture's and the cube's LockRect thunks.

@@ -1,5 +1,9 @@
 # pgr3-nx (2026-12-01): Geometry Wars: Retro Evolved (gw.xex, title 4D5307D1, XDK 2.0.2099) - ReXGlue codegen
 # configuration. The keys that need no per-game audit, as default.xex's; no register diet (a small game: no audit).
+includes = [
+"gw_overrides.toml",
+]
+
 project_name = "gw"
 file_path = "../assets/gw.xex"
 out_directory_path = "../generated_gw"

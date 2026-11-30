@@ -63,6 +63,21 @@
 #define RENUT_VERTEX_INPUTS_29_31(X)
 #endif
 
+// pgr3-nx (2026-12-01): NORMAL2, which 18 of Project Gotham Racing 3's vertex shaders read (run-time containers): with
+// no row it had no vk::location while the shader's other inputs had theirs, and DXC refused the SPIR-V ("partial
+// explicit stage input location assignment via vk::location(X) unsupported"): those shaders were left out of the
+// cache and 30,588 front-end draws were skipped in 10 s. Location 29, free while POSITION5-7 are off (asura-nx's rows
+// take 29-31 when on, so the two cannot both be on). A port switch, on here (off in the base: every pipeline would get
+// one more zero-stream attribute); the host binds the row like any other (render/vertex_format.cpp reads this table).
+#ifndef RENUT_VERTEX_INPUT_NORMAL2
+#define RENUT_VERTEX_INPUT_NORMAL2 1
+#endif
+#if RENUT_VERTEX_INPUT_NORMAL2 && !RENUT_VERTEX_INPUTS_POSITION5_7
+#define RENUT_VERTEX_INPUT_NORMAL2_ROW(X) X(Normal, 2, 29)
+#else
+#define RENUT_VERTEX_INPUT_NORMAL2_ROW(X)
+#endif
+
 // SPIR-V vertex input locations for reNut, shared with its host input-layout
 // builder. Covers every vertex element N&B's shaders declare. Like reblue's
 // above, only a define: the recompiler reads it under RENUT_RECOMP.
@@ -92,7 +107,8 @@
     X(TexCoord, 10, 22) \
     RENUT_VERTEX_INPUTS_23_27(X) \
     X(Tangent,   1, 28)  /* rr6-nx (23 there) */ \
-    RENUT_VERTEX_INPUTS_29_31(X)
+    RENUT_VERTEX_INPUTS_29_31(X) \
+    RENUT_VERTEX_INPUT_NORMAL2_ROW(X)
 
 // SPEC_CONSTANTS_ONLY keeps the HLSL below out of host C++ TUs, which IntelliSense would otherwise parse.
 #if (!defined(__cplusplus) || defined(__INTELLISENSE__)) && !defined(SHADER_COMMON_SPEC_CONSTANTS_ONLY)

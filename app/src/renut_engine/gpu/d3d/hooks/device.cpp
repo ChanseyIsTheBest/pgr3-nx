@@ -643,6 +643,58 @@ u32 Pgr3RingSegment_hook(u32 device_va, u32 count, u32 /*flags*/) {
   return 1;
 }
 
+// pgr3-nx (2026-12-01): XDK 2.0.2099's D3DDevice_InsertFence, sub_823D1280(device): the fence is the device's current
+// tag (2099's +0x289C, kept as the last inserted at +0x28BC), the ring kicked, the tag returned. Renut's tag is Katamari's
+// (kDeviceOffsetFenceTag): the same with it, which KickOff_hook completes.
+u32 Pgr3InsertFence_hook(u32 device_va) {
+  if (!GuestPtr<u8>(device_va))
+    return 0;
+  const u32 fence = *reinterpret_cast<const be_u32 *>(GuestPtr<u8>(device_va) + d3d::kDeviceOffsetFenceTag);
+  KickOff_hook(device_va);
+  return fence;
+}
+
+// pgr3-nx (2026-12-01): XDK 2099's D3DDevice_Reset, sub_823D5938(device, D3DPRESENT_PARAMETERS*): the game calls it once
+// as it sets its display up (sub_821B51F0, after unbinding its targets). The original waits for the GPU, frees D3D's
+// own frame buffers and makes them again (sub_823DC7F0 / sub_823DC520), which set the 2099 device's flag byte +0x28C2
+// bit 0x40: in Renut's layout bit 14 of the window offset, so every later draw was moved 16,384 pixels left (the black
+// 3D front end). Renut presents the game's own front buffer: nothing to make again; S_OK.
+u32 Pgr3Reset_hook(u32 device_va, u32 params) {
+  static std::atomic<uint32_t> calls{0};
+  if (calls.fetch_add(1, std::memory_order_relaxed) < 4) {
+    const be_u32 *p = params ? reinterpret_cast<const be_u32 *>(GuestPtr<u8>(params)) : nullptr;
+    RGPU_INFO("[pgr3] D3DDevice_Reset (sub_823D5938): device {:08X}, back buffer {}x{}: nothing to do here", device_va,
+              p ? u32(p[0]) : 0u, p ? u32(p[1]) : 0u);
+  }
+  return 0;
+}
+
+// pgr3-nx (2026-12-01): XDK 2099's BeginZPass sub_823D8BE0(device, flags) and EndZPass sub_823D8D70(device) (the Z
+// prepass of predicated tiling; the game's scene renderer sub_8229EFC0 brackets its opaque draws). On the console the
+// bracketed commands run twice per tile, depth only and then whole; here each draw is drawn once, whole, as the game
+// issued it. The originals wrote a second command buffer at the 2099 device's +0x34E4 and its flag byte +0x28C0
+// (Renut's window offset); EndZPass ran D3D's tile replay (sub_823DFEE0).
+void Pgr3BeginZPass_hook(u32 /*device_va*/, u32 /*flags*/) {}
+u32 Pgr3EndZPass_hook(u32 /*device_va*/) {
+  return 0;
+}
+
+// pgr3-nx (2026-12-01): XDK 2099's occlusion queries (the game's only kind: D3DQUERYTYPE_OCCLUSION, one per sun-glare
+// sprite, sub_822926E0). Issue sub_823D6100(query, flags) wrote the sample-count report packets into the ring and
+// toggled the 2099 device's flag byte +0x28C2 bit 0x02 (Renut's window offset again: +512 pixels inside each query);
+// GetData sub_823D6288(query, data, size, flags) reads the reports back. Renut has no GPU occlusion queries, so each
+// query is answered as D3D answers it itself when its device has no reports (its first branch: the device flag +0x28C1
+// bit 0x04): 1 sample, data[1..3] 0, S_OK. A known difference: the glare's occlusion is not measured.
+void Pgr3QueryIssue_hook(u32 /*query*/, u32 /*flags*/) {}
+u32 Pgr3QueryGetData_hook(u32 /*query*/, u32 data, u32 size, u32 /*flags*/) {
+  if (u8 *out = data && size >= 4 ? GuestPtr<u8>(data) : nullptr) {
+    *reinterpret_cast<be_u32 *>(out) = 1u;
+    if (size >= 16)
+      std::memset(out + 4, 0, 12);
+  }
+  return 0;
+}
+
 // PRING CDevice::BeginRingManual() [0x82A6DD88]
 u32 BeginRingManual_hook(u32 device_va) {
   const native::Device d = native::DeviceAt(device_va);
@@ -987,6 +1039,10 @@ void D3DDevice_RunCommandBuffer_hook(u32 device_va, u32 command_buffer,
 // goes on with the next one, waiting only when it is more than
 // render_thread::kMaxFramesAhead ahead.
 void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
+  // pgr3-nx (2026-12-01): the game passes its own front buffer, an XDK 2.0.2099 texture of its making; Renut keeps
+  // such textures under rr6-nx's shadow (as the Resolve hook maps its destination), so the frame is looked up there.
+  // Without it no frame was found to present or capture ("no game image").
+  front_buffer = native::Rr6TextureShadow(front_buffer);
   // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_core_layout, the Switch): once, the guest main thread alone on core 0,
   // the other guest threads on cores 1-2 (preferring 2: the render thread is pinned to core 1 at a higher priority).
   // Before, every guest thread could run on any core, time-sliced at their priority (0x3B).
@@ -1469,6 +1525,23 @@ BANJO_RENUT_HOOK(sub_82038600, KickOff_hook);  // pgr3-nx gw: gw.xex's twin of s
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E0110, KickOffSegment_hook);  // D3D_CDevice_KickOffSegment  // rr6-nx: sub_8225B4A0, reached only through sub_8225B5E0, hooked above
 BANJO_RENUT_HOOK(sub_823D04E8, Pgr3RingSegment_hook);  // pgr3-nx: XDK 2099's ring-segment allocator (above)
 BANJO_RENUT_HOOK(sub_820379F8, Pgr3RingSegment_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D04E8
+// pgr3-nx (2026-12-01): XDK 2099 device functions the game calls that read or write the 2099 layout (fence tag
+// +0x289C, ...), each the shape of Katamari's (tools/xdk_sigmatch.py, 0.9+) with Renut's handler.
+BANJO_RENUT_HOOK(sub_823D1280, Pgr3InsertFence_hook);  // D3DDevice_InsertFence  // pgr3-nx (above)
+BANJO_RENUT_HOOK(sub_823D12B8, IsFencePending_hook);  // D3DDevice_IsFencePending(fence)  // pgr3-nx: Katamari 824E03D0
+BANJO_RENUT_HOOK(sub_820386E8, IsFencePending_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D12B8
+BANJO_RENUT_HOOK(sub_823D1498, D3DDevice_InsertCallback_hook);  // D3DDevice_InsertCallback  // pgr3-nx: Katamari 824E0590
+BANJO_RENUT_HOOK(sub_823CAC48, D3D_SynchronizeToPresentationInterval_hook);  // pgr3-nx: Katamari 824E89E8
+BANJO_RENUT_HOOK(sub_820325A8, D3D_SynchronizeToPresentationInterval_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CAC48
+BANJO_RENUT_HOOK(sub_823D59A8, D3DDevice_AcquireThreadOwnership_hook);  // pgr3-nx: Katamari 824D0430
+BANJO_RENUT_HOOK(sub_823D59E8, D3DDevice_ReleaseThreadOwnership_hook);  // pgr3-nx: Katamari 824D0470
+// pgr3-nx (2026-12-01): the rest of the 2099 functions the game calls that wrote the 2099 flag bytes at +0x28C0-0x28C2
+// (Renut's window offset) or its +0x28C8 (Renut's window scissor), found by tools/pgr3/reach.py (above each handler).
+BANJO_RENUT_HOOK(sub_823D5938, Pgr3Reset_hook);  // D3DDevice_Reset  // pgr3-nx
+BANJO_RENUT_HOOK(sub_823D8BE0, Pgr3BeginZPass_hook);  // D3DDevice_BeginZPass  // pgr3-nx
+BANJO_RENUT_HOOK(sub_823D8D70, Pgr3EndZPass_hook);  // D3DDevice_EndZPass  // pgr3-nx
+BANJO_RENUT_HOOK(sub_823D6100, Pgr3QueryIssue_hook);  // D3DQuery_Issue  // pgr3-nx
+BANJO_RENUT_HOOK(sub_823D6288, Pgr3QueryGetData_hook);  // D3DQuery_GetData  // pgr3-nx
 BANJO_RENUT_HOOK(sub_823D13B8, BeginRingBig_hook);  // D3D_CDevice_BeginRingBig  // pgr3-nx: RR6 sub_8225B7C0 (struct)
 BANJO_RENUT_HOOK(sub_820387E0, BeginRingBig_hook);  // pgr3-nx gw: gw.xex's twin of sub_823D13B8
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8255A200, BeginRingManual_hook);  // D3D_CDevice_BeginRingManual  // rr6-nx: not hooked in this XDK; Katamari 8255A200

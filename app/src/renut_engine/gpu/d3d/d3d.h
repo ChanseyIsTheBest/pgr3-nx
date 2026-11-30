@@ -85,18 +85,37 @@ struct Surface {
 };
 static_assert(sizeof(Surface) == 48);
 
-struct VertexBuffer {
-  Resource resource;           // +0x00
-  VertexFetchConstant Format;  // +0x18
+// pgr3-nx (2026-12-01): XDK 2.0.2099's vertex and index buffers. Project Gotham Racing 3 makes every one itself (it links
+// no CreateVertexBuffer / CreateIndexBuffer): its pool takes a header and calls XGRAPHC's XGSetIndexBufferHeader
+// (sub_8242FB00: Common 0x00020001, | 0x40000000 for one usage bit, | 0x80000000 for 32-bit indices; +4 0; +8
+// 0xFFFF0000; +12 the base offset; +16 the length) or XGSetVertexBufferHeader, then XGOffsetResourceAddress
+// (sub_8242FF28) adds the data's CPU address to +12. So a 12-byte head (Common with the reference count in its low
+// byte, Fence, BaseFlush) and the fetch constant / address and size right after: kameo-nx's XDK 2135 layout. Renut's
+// own buffers (CreateVertexBuffer / CreateIndexBuffer, not linked here) are never made in this port. Katamari's layout
+// had a 24-byte head and the fields at +0x18: a Lock read the next object's words (the front end's first index
+// buffer copy wrote to 0x05100000 and stopped the PC build).
+struct BufferResource {
+  be_u32 Common;     // +0x00
+  be_u32 Fence;      // +0x04
+  be_u32 BaseFlush;  // +0x08
 };
-static_assert(sizeof(VertexBuffer) == 32);
+static_assert(sizeof(BufferResource) == 12);
+
+struct VertexBuffer {
+  BufferResource resource;     // +0x00
+  VertexFetchConstant Format;  // +0x0C
+};
+static_assert(sizeof(VertexBuffer) == 20);
 
 struct IndexBuffer {
-  Resource resource;  // +0x00
-  be_u32 Address;     // +0x18
-  be_u32 Size;        // +0x1C
+  BufferResource resource;  // +0x00
+  be_u32 Address;           // +0x0C
+  be_u32 Size;              // +0x10
 };
-static_assert(sizeof(IndexBuffer) == 32);
+static_assert(sizeof(IndexBuffer) == 20);
+constexpr u32 kVertexBufferFetchOffset = 0x0C;  // pgr3-nx: Format (Katamari's +0x18)
+constexpr u32 kIndexBufferAddressOffset = 0x0C;  // pgr3-nx: Address (Katamari's +0x18)
+constexpr u32 kIndexBufferSizeOffset = 0x10;     // pgr3-nx: Size (Katamari's +0x1C)
 
 // D3DVertexShader / D3DPixelShader / D3DVertexDeclaration headers.
 struct Shader {
@@ -328,8 +347,11 @@ constexpr u32 StreamFetchIndex(u32 stream) {
 
 // Common bits of an index buffer: bit 31 32-bit indices, 29-30 endian mode.
 constexpr u32 kIndexBufferCommon32Bit = 0x80000000u;
+// pgr3-nx (2026-12-01): XDK 2.0.2099 keeps no endian field in an index buffer's Common (bit 30 is a usage flag,
+// bit 31 the 32-bit format): the GPU's swap follows the index width, 16-bit 1 (8in16), 32-bit 2 (8in32), as
+// kameo-nx found at XDK 2135. Katamari's XDK: (common >> 29) & 3.
 constexpr u32 IndexBufferEndian(u32 common) {
-  return (common >> 29) & 3;
+  return (common & 0x80000000u) ? 2u : 1u;
 }
 
 // D3DSURFACE after its Resource header (SetSurfaceHeader 0x8263E60C).
