@@ -259,3 +259,36 @@ the running executable).
   the captures say "no hay imagen del juego" meanwhile. The DKSH variant cache (`tools/deko3d_variant_cache.py
   --generic --list <the SD's pipeline_list.bin> --runtime-log <the run's log> --merge <the SD's deko3d_shaders.bin>`,
   katamari-nx's recipe) is the answer: 149 pipelines, 412 stage variants.
+
+## The hooks' argument registers against Katamari's (2026-12-01)
+
+`tools/arg_regs_compare.py` (ilomilo-nx's) on the 248 bindings whose comment names Katamari's address
+(`out/renut_map/kat_game_pairs.txt`, made from those comments): 239 read the same registers on entry, 9 differ:
+
+| Hook | Katamari reads | PGR3 reads | Verdict |
+|---|---|---|---|
+| Direct3D_CreateDevice | r4 r6 r7 r8 | r6 r7 r8 | the device type (r4) is not read by 2099; the game's call passes 1 (the log's "device (type 1)"): fine |
+| SynchronizeToPresentationInterval | r3 r4 | r3 | the hook ignores r4: fine |
+| DrawVerticesUP | r3 r5 r6 r7 | r3 r4 r5 r6 r7 | the hook takes the primitive type from r4: fine |
+| VertexBuffer_Lock / IndexBuffer_Lock | r3 r5 r6 | r3 r4 r5 r6 | 2099 reads the offset; the adapter returns base + offset: fine |
+| SetTexture | r3 r4 r5 r6 | r3 r4 r5 | the hook takes three: fine |
+| SetStreamSource | r3 - r8 | r3 - r7 | the hook takes five: fine |
+| SetViewport | r4 | r3 r4 | the hook takes the device from r3, which the game passes: fine |
+| SetShaderGPRAllocation | r3 r4 r5 r6 | r3 r5 r6 | **2099 always allocates (the flags-0 form); one of the five call sites leaves r4 as it was, and Renut's handler branches on r4's bit 0: bound to `Pgr3SetShaderGPRAllocation_hook` (flags 0)** |
+
+## Renderer settings decided from the game (2026-12-01)
+
+- **banjo_late_input** stays on: PGR3 reads its controller where Swap's thread delays it ("late input: the first
+  controller read of a frame delayed 1.2-1.8 ms on average", 590-600 frames a 10 s window, the frame rate held).
+- **SMAA** runs after the game's final composite: `banjo_renut_smaa_after_ps = "1A2FBF8FB0530BB6"` (the last full-screen
+  draw before the HUD, once a frame at 1024x600 in the race and the 3D front end; the frame before: the scene, a 64x64
+  luminance chain, a 341x200 bloom, the composite `1644DE06BC00BA2C` then `1A2FBF8FB0530BB6`, then the HUD).
+- **The render resolution**: PGR3 draws its 3D frames at 1024x600 and its 2D front end at 1280x720 (the console's own
+  resolutions), presented through its own front buffer.
+- **MSAA**: the base's 1 sample (the game asks for none of its own in the scenes logged: its targets are single-sample).
+- **The device layout guard**: clean in every run (the float constants where d3d.h has them: SetVertexShaderConstantF
+  `sub_823C9DB0` writes +0x780, SetPixelShaderConstantB +0x2790).
+- **The shader census**: the image's 305 containers plus gw.xex's 4; the data files (`.pak`, `.pak_hrd`, `.stream2`,
+  `.xpr`, `.pk2`, `.gm3`) hold none (out/shader_scan.py, 2026-12-01); the game also assembles shaders at run time (18 vertex
+  shaders, `sub_821DA180` builds containers), which the PC runs capture into the dump (313 now): areas not played may
+  still lack some on the Switch until a PC run has seen them.

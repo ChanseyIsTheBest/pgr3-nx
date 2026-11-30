@@ -168,6 +168,15 @@ banjo_deko3d_light_branch = false
 banjo_deko3d_skin_once = true
 banjo_deko3d_eager_kicks = true
 banjo_renut_smaa = true
+# pgr3-nx (2026-12-01): SMAA right after the game's final composite, the last full-screen draw before the HUD (the race
+# draw log, out/pc_runs/race1: pixel shader 1A2FBF8FB0530BB6, one a frame, at 1024x600, in the race and the 3D front end).
+banjo_renut_smaa_after_ps = "1A2FBF8FB0530BB6"
+# pgr3-nx (2026-12-01): the four keys the port's own log decides (the census run census1, 660 s to a London race):
+# sasrt_gpu_skip_inert_draws acts (1,902-3,606 a window in the race: stays true); banjo_renut_stream_redeem prints its
+# line (16 times: stays true); PGR3 records no D3D command buffers (BeginCommandBuffer is not linked in this XDK), so
+# the replay-inherit line and the tags check's line never print: 0 of 0, and 0 chunks changed without a mark.
+ultimate_renut_replay_inherit_same = false
+banjo_renut_tags_check = 256
 banjo_renut_fur_shells_percent = 75
 banjo_renut_portrait_fur_shells_percent = 50
 banjo_renut_portrait_msaa_samples = 2

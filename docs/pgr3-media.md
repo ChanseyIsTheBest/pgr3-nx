@@ -8,7 +8,7 @@ picture or the sound, so each is an option for the user, ticked by default in th
 | Kind | Files | Size | What it is | What the guide's path would do |
 |---|---|---|---|---|
 | `.stream2` (`00080005`) | 18 | 3,924 MB | the cities' streamed geometry and textures (`Game\Areas\*_sunny.stream2`, read in 19 MB pieces) | LZ4 / ZXC packing (section 4) where it compresses; not measured yet |
-| `.wma` (ASF, WMA v2, 44.1 kHz stereo, 160 kbit/s) | 202 | 1,064 MB | the radio (title playlists through XMP) | Opus at about 96-128 kbit/s: -20 to -40 %. **First the music must play at all** (below) |
+| `.wma` (ASF, WMA v2, 44.1 kHz stereo, 160 kbit/s) | 202 | 1,064 MB | the radio (title playlists through XMP) | Opus at about 96-128 kbit/s: -20 to -40 % (it plays now: below) |
 | `.bik` (Bink 1, `BIKi`) | 43 | 639 MB | the intro (`intro.bik` / `intro_25.bik`, 181 MB each), the menus' video walls, the loading movies | H.265 at about a third (blur-nx's and kameo-nx's Bink path, section 5): about -420 MB |
 | `.pak` (`ENSW`) | 32 | 315 MB | packed game data | LZ4 / ZXC, not measured |
 | `.pak_hrd` (`IDNE`) | 80 | 141 MB | packed data (cars' HDR?) | LZ4 / ZXC, not measured |

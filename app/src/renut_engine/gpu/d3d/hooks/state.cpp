@@ -506,6 +506,13 @@ void D3DDevice_SetShaderGPRAllocation_hook(u32 device, u32 flags, u32 vertex_cou
   native::SetShaderGPRAllocation(native::DeviceAt(device), flags, vertex_count, pixel_count);
 }
 
+// pgr3-nx (2026-12-01): XDK 2099's SetShaderGPRAllocation reads r3, r5 and r6 only (tools/arg_regs_compare.py:
+// Katamari's r3-r6): it always allocates (`rlwimi r6,r5,8,17,23`, the flags-0 form). Four of its five call sites pass
+// r4 = 0; the fifth leaves r4 as it was. Renut's handler branches on r4's bit 0, so the flags are 0 here.
+void Pgr3SetShaderGPRAllocation_hook(u32 device, u32 /*r4: not read by 2099*/, u32 vertex_count, u32 pixel_count) {
+  native::SetShaderGPRAllocation(native::DeviceAt(device), 0, vertex_count, pixel_count);
+}
+
 // void D3D::CleanupGprAllocationSetup(CDevice*) [0x82637208]
 void D3D_CleanupGprAllocationSetup_hook(u32 device) {
   native::CleanupGprAllocationSetup(native::DeviceAt(device));
@@ -1069,8 +1076,8 @@ BANJO_RENUT_HOOK(sub_820305A0, Pgr3SetBlendState_hook);  // D3DDevice_SetBlendSt
 BANJO_RENUT_HOOK(sub_82030368, Rr6GetTexture);  // D3DDevice_GetTexture  // pgr3-nx gw: gw.xex only (above)
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824EFA58, D3DDevice_SetPredication_hook);  // D3DDevice_SetPredication  // rr6-nx: not hooked in this XDK; Katamari 824EFA58
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(unlinked_826411C0, D3DDevice_SetCommandBufferPredication_hook);  // D3DDevice_SetCommandBufferPredication  // rr6-nx: not hooked in this XDK; Katamari 826411C0
-BANJO_RENUT_HOOK(sub_823CA760, D3DDevice_SetShaderGPRAllocation_hook);  // D3DDevice_SetShaderGPRAllocation  // rr6-nx: Feeding Frenzy pair of sub_820B6258, register 0x0D00 (imm 3328); 3 sites; Katamari 824D4CD8  // pgr3-nx: RR6 sub_8224EDA0 (struct)
-BANJO_RENUT_HOOK(sub_820339C8, D3DDevice_SetShaderGPRAllocation_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CA760
+BANJO_RENUT_HOOK(sub_823CA760, Pgr3SetShaderGPRAllocation_hook);  // pgr3-nx: flags 0 (above);  // D3DDevice_SetShaderGPRAllocation  // rr6-nx: Feeding Frenzy pair of sub_820B6258, register 0x0D00 (imm 3328); 3 sites; Katamari 824D4CD8  // pgr3-nx: RR6 sub_8224EDA0 (struct)
+BANJO_RENUT_HOOK(sub_820339C8, Pgr3SetShaderGPRAllocation_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CA760
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D3FE0, D3D_CleanupGprAllocationSetup_hook);  // D3D_CleanupGprAllocationSetup  // rr6-nx: not hooked in this XDK; Katamari 824D3FE0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824E67C8, D3DDevice_SetScreenExtentQueryMode_hook);  // D3DDevice_SetScreenExtentQueryMode  // rr6-nx: not hooked in this XDK; Katamari 824E67C8
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D0488, D3DDevice_UnsetAll_hook);  // D3DDevice_UnsetAll  // rr6-nx: not hooked in this XDK; Katamari 824D0488

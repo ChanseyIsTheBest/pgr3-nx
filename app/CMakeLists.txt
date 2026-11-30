@@ -644,7 +644,10 @@ option(BANJO_GEN_COLD_TRAPS "The trap helper out of line and cold" ON)
 option(BANJO_GEN_PROMOTED_CALLS "Guarded direct calls at the promoted indirect call sites" ON)
 # From sasrt-nx's codegen round of 2026-10-14 (tools/*.py named below; each tested in sdk/tests).
 option(BANJO_GEN_VPERM1 "A vperm of one vector as a one-register lookup (tools/vperm_one_source.py)" ON)
-option(BANJO_GEN_FP_SIGN_OPS "fneg / fabs / fnabs as float operations (tools/fp_sign_ops.py)" ON)
+# pgr3-nx (2026-12-01): OFF. fp_sign_ops is exact only while the guest never rounds up or down (docs/off-by-default.md);
+# Project Gotham Racing 3 does, about 1.15 M FPSCR writes to up / down in 660 s to a race (the census run census1).
+# The integer forms (REX_FP_SIGN_INTEGER); no new code generation needed.
+option(BANJO_GEN_FP_SIGN_OPS "fneg / fabs / fnabs as float operations (tools/fp_sign_ops.py)" OFF)
 option(BANJO_GEN_LEAF_DEAD "Leaf write-backs no caller can read are skipped (tools/leaf_dead_stores.py)" ON)
 # The PC test of BANJO_GEN_LEAF_DEAD: a skipped register gets a poison value instead (0xDEADBEEF..., a signalling NaN),
 # so a reader the analysis missed breaks the game visibly. Never for a build that ships.
