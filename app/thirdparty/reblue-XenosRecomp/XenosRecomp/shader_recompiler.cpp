@@ -3050,6 +3050,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
     std::vector<uint32_t> reorderPosition;    // CF instruction -> its position
     std::vector<uint8_t> reorderFallsThrough; // CF instruction -> goes on to the next one
     std::vector<size_t> reorderBlockStart;    // where each CF instruction's text starts in `out`
+    std::vector<std::vector<uint32_t>> reorderNext;  // pgr3-nx: CF instruction -> its successors (the reorder's graph)
 
 #ifdef RENUT_RECOMP
     // Per-instruction control flow summary for the structurizer below.
@@ -3535,7 +3536,10 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
                 }
                 reordered = at == n && reorderPosition[0] == 0;
                 if (reordered)
+                {
+                    reorderNext = next;
                     fprintf(stderr, "renut_cf_census: %u CF instructions emitted straight (acyclic reorder)\n", n);
+                }
             }
         }
     }
@@ -4147,8 +4151,121 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             const size_t end = i + 1 < n ? reorderBlockStart[i + 1] : textEnd;
             blocks[reorderPosition[i]] = out.substr(reorderBlockStart[i], end - reorderBlockStart[i]);
         }
+        /*
+         * pgr3-nx (2026-12-02, the user: "pixel identical gpu and shader optimisations"): the blocks every run reaches,
+         * unguarded. A block at position p is reached by every run when no edge of the graph (a fall-through or a jump,
+         * in positions) goes from before p to after it and no block before p can end the shader (a `return`, or a
+         * jump past the last instruction): every path then passes through p, and the last skipTo set before it is p
+         * itself (an edge to an earlier position runs that block first, which sets skipTo again). So its
+         * `if (skipTo <= p)` is always true: dropped, the same statements run in the same order. Why it pays: after a
+         * jump on a per-pixel predicate skipTo is no longer a constant the compiler folds, and every later block kept
+         * a compare and a branch on it to the end of the shader (the world shader ps_484F06FA13023A8A: 15 branches,
+         * 18 compares and 32 selects left in its console variants); after an unguarded block skipTo is a constant
+         * again. RENUT_REORDER_UNGUARD=0 in the environment keeps every guard.
+         */
+        static const bool unguardOn = [] {
+            const char *v = std::getenv("RENUT_REORDER_UNGUARD");
+            return !(v && v[0] == '0');
+        }();
+        if (unguardOn && reorderNext.size() == n)
+        {
+            std::vector<uint8_t> crossed(n + 1, 0);  // positions some edge jumps over
+            std::vector<uint8_t> exits(n, 0);        // positions whose block can end the shader
+            for (size_t k = 0; k < n; ++k)
+            {
+                const uint32_t from = reorderPosition[k];
+                for (uint32_t s : reorderNext[k])
+                {
+                    const uint32_t to = reorderPosition[s];
+                    for (uint32_t q = from + 1; q < to && q < n; ++q)
+                        crossed[q] = 1;
+                }
+                if (cfs[k].opcode == ControlFlowOpcode::CondJmp && uint32_t(cfs[k].condJmp.address) >= n)
+                    exits[from] = 1;
+                if (k + 1 == n && k < reorderFallsThrough.size() && reorderFallsThrough[k])
+                    exits[from] = 1;  // falls on past the last instruction: skipTo past every position
+                if (blocks[from].find("return") != std::string::npos)
+                    exits[from] = 1;
+            }
+            uint32_t unguarded = 0;
+            bool exitBefore = false;
+            for (uint32_t p = 0; p < n; ++p)
+            {
+                if (p > 0 && !crossed[p] && !exitBefore)
+                {
+                    const std::string guard = fmt::format("\tif (skipTo <= {})\n", p);
+                    if (blocks[p].compare(0, guard.size(), guard) == 0)
+                    {
+                        blocks[p].erase(0, guard.size());
+                        ++unguarded;
+                    }
+                }
+                if (exits[p])
+                    exitBefore = true;
+            }
+            fprintf(stderr, "renut_cf_census: acyclic reorder: %u of %zu blocks reached by every run, unguarded\n",
+                    unguarded, n);
+        }
+        /*
+         * pgr3-nx (2026-12-02): chains nested. A guarded block at position q whose only predecessor is the block at
+         * q - 1, which goes nowhere else (no jump, no end of the shader), runs exactly when that one runs: q - 1 sets
+         * skipTo to q and nothing else can reach q. So q's statements go inside q - 1's block, without q's own test
+         * (the same statements in the same order): a run of blocks after a jump on a per-pixel predicate becomes one
+         * test instead of one a block. RENUT_REORDER_CHAINS=0 keeps the blocks apart.
+         */
+        static const bool chainsOn = [] {
+            const char *v = std::getenv("RENUT_REORDER_CHAINS");
+            return !(v && v[0] == '0');
+        }();
+        std::vector<std::string> merged;
+        if (chainsOn && unguardOn && reorderNext.size() == n)
+        {
+            std::vector<std::vector<uint32_t>> succ(n), pred(n);
+            std::vector<uint8_t> ends(n, 0);
+            for (size_t k = 0; k < n; ++k)
+            {
+                const uint32_t from = reorderPosition[k];
+                for (uint32_t s : reorderNext[k])
+                {
+                    succ[from].push_back(reorderPosition[s]);
+                    pred[reorderPosition[s]].push_back(from);
+                }
+                if ((cfs[k].opcode == ControlFlowOpcode::CondJmp && uint32_t(cfs[k].condJmp.address) >= n) ||
+                    (k + 1 == n && k < reorderFallsThrough.size() && reorderFallsThrough[k]) ||
+                    blocks[from].find("return") != std::string::npos)
+                    ends[from] = 1;
+            }
+            uint32_t nested = 0;
+            for (uint32_t q = 0; q < n; ++q)
+            {
+                const std::string guard = fmt::format("\tif (skipTo <= {})\n", q);
+                const bool guarded = blocks[q].compare(0, guard.size(), guard) == 0;
+                const std::string close = "\t}\n";
+                const bool chain = q > 0 && guarded && !merged.empty() && pred[q].size() == 1 && pred[q][0] == q - 1 &&
+                                   succ[q - 1].size() == 1 && succ[q - 1][0] == q && !ends[q - 1] &&
+                                   merged.back().size() >= close.size() &&
+                                   merged.back().compare(merged.back().size() - close.size(), close.size(), close) == 0;
+                if (chain)
+                {
+                    std::string& outer = merged.back();
+                    outer.resize(outer.size() - close.size());
+                    outer += blocks[q].substr(guard.size());  // its own { ... } scope, inside q - 1's
+                    outer += close;
+                    ++nested;
+                }
+                else
+                {
+                    merged.push_back(blocks[q]);
+                }
+            }
+            fprintf(stderr, "renut_cf_census: acyclic reorder: %u blocks nested into the block before them\n", nested);
+        }
+        else
+        {
+            merged = std::move(blocks);
+        }
         out.resize(reorderBlockStart[0]);
-        for (const std::string& b : blocks)
+        for (const std::string& b : merged)
             out += b;
     }
     else if (!simpleControlFlow)
