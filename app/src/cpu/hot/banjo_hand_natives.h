@@ -35,9 +35,11 @@
 // read every other source's addresses as hooked functions; these four are hooked, by app/src/cpu/hot/localized.txt).
 #pragma once
 
+#include <bit>          // pgr3-nx: std::bit_cast (pgr3_hand_common.h)
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>  // pgr3-nx: std::is_same_v (pgr3_hand_common.h)
 
 #include <rex/ppc/context.h>
 
@@ -95,8 +97,12 @@ enum : uint32_t {
   kXformChain = 21,  // katamari-nx (2026-11-01, rc10): sub_82277E70
   kBoxTest = 22,     // sub_82265C08
   kXlateMul = 23,    // sub_8223A970
-  kNatives = 24
 };
+}  // namespace banjo::hand
+// pgr3-nx (2026-12-02): PGR3's own natives' ids follow the base's 24 (kPgr3First = 24 .. kPgr3End).
+#include "cpu/hot/pgr3_hand_ids.h"
+namespace banjo::hand {
+enum : uint32_t { kNatives = kPgr3End };
 extern uint8_t g_state[kNatives];
 uint8_t Init(uint32_t which);
 [[gnu::always_inline]] inline bool On(uint32_t which) {
@@ -2862,5 +2868,13 @@ template <class S>
 }
 
 }  // namespace n_82265C08
+
+// pgr3-nx (2026-12-02): PGR3's own hand-written natives (ids: pgr3_hand_ids.h; keys: pgr3_hand_natives,
+// pgr3_hand_off). Inside the namespace, after the helpers above; the files have no #include lines.
+#include "cpu/hot/pgr3_hand_common.h"
+#include "cpu/hot/pgr3_hand_audio.h"     // the Audio Worker: XAudio's mixer
+#include "cpu/hot/pgr3_hand_audio_fx.h"  // the Audio Worker: XAudio's voice effects
+#include "cpu/hot/pgr3_hand_main.h"    // the Main XThread
+#include "cpu/hot/pgr3_hand_worker.h"  // the game workers (XT@822819E8)
 
 }  // namespace banjo::hand

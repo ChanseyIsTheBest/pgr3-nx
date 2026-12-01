@@ -1,0 +1,12 @@
+# pgr3-nx (2026-12-02): DRAFT hand.txt lines for the Audio Worker's XAudio voice effects (app/src/cpu/hot/
+# pgr3_hand_audio_fx.h; docs/pgr3-natives-audio-fx.md). Each native is inexact (declines while the guard runs) and calls
+# no guest function (no calls=). Evidence: console race profiles of 2026-12-01, out/console_runs/con2 (London, "race"
+# = tools/pgr3_profile_functions.py --below-fps 20) and con4_stereo (Tokyo, all reports: tools/switch_hot_pcs.py from
+# report 1, 3277 Audio Worker samples).
+8239D0E0 inexact   # biquad low-pass: con2 race 7.6 % of a core, con4 258 samples; 16 dot products (fmul + 2 faddp) a block, the 2-fmla chain a sample, the pointer's stack round trip and a card check at each store; native: block state-space IIR, 3 fused FIR taps a block, one card per range
+823974B0 inexact   # 4-band crossover compressor: con2 race 4.0 %, con4 278 samples (the thread's largest effect); 9 dot products a sample with the coefficients reloaded from the host stack; native: 4 + 2 biquads in vector lanes, 11 fmla a sample, coefficients in registers
+8242A3A8 inexact   # mono 16-bit PCM source: con2 race 4.3 %, con4 147 samples (63 at +0xc40: the lvlx halfword gathers); native: the aligned kernel 8241E190 with lane loads (one vector load at step 1.0), exact positions; the general kernel declines to the copy
+8239A5D0 inexact   # first-order filter: con2 race 3.6 %, con4 95 samples; the fmul/fmadd chain and five byte-swapped stores with card checks a loop; native: block state-space recursion, one card per range
+8242A488 inexact   # stereo 16-bit PCM source: con2 race 2.2 %, con4 18 samples; as 8242A3A8 (kernel 8241E450, right channel +1024)
+8239AA98 inexact   # level meter: con2 race 1.4 %, con4 91 samples (26 of 28 in the hottest window on the accumulator's reload through guest memory); native: the same fmadds chain in a register, bit-exact
+8239BCF8 inexact   # rear-channel matrix + level follower: con2 race 1.1 % (57 of 582 from report 1), con4 115 samples; slot accumulations through guest memory, +12 reloaded a sample, ramp integers through the stack; native: vectors + register chains, bit-exact

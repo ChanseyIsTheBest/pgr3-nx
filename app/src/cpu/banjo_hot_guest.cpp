@@ -176,6 +176,18 @@ REXCVAR_DEFINE_BOOL(banjo_hot_count, false, "Banjo/Enhancements",
                     "often each block of statements ran, for tools/hot_arm_compare.py. No guard while it is on")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// pgr3-nx (2026-12-02): PGR3's own hand-written natives (cpu/hot/pgr3_hand_*.h, ids in pgr3_hand_ids.h).
+REXCVAR_DEFINE_BOOL(pgr3_hand_natives, true, "Banjo/Enhancements",
+                    "PGR3's hand-written natives (app/src/cpu/hot/pgr3_hand_*.h: XAudio's mixer and effects on the "
+                    "Audio Worker, the main thread's and the game worker's hottest functions), each in front of the "
+                    "generated copy of its function. The audio ones are not exact (their float operations fused or "
+                    "reordered) and decline while the guard runs; the others are checked by the guard. false: none")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_STRING(pgr3_hand_off, "", "Banjo/Enhancements",
+                      "PGR3's hand-written natives turned off one by one: their guest addresses, any separator "
+                      "(\"82412BF8,8239D0E0\")")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 // The hand-written natives' own keys (app/src/cpu/hot/banjo_hand_natives.h; CPU group). Each stands in front of the
 // generated copy of its function in every hook that contains it, so its key switches it off in all of them at once
 // (the generated copies then run, as before).
@@ -345,7 +357,22 @@ constexpr const char* kKeys[kNatives] = {"banjo_hand_memcpy", "banjo_hand_memset
                                          "katamari_hand_matrix_identity", "katamari_hand_matrix_compare",
                                          "katamari_hand_copy_words", "katamari_hand_string_hash",
                                          "katamari_hand_vec4_update", "katamari_hand_matrix_product", "katamari_hand_vector_set", "katamari_hand_sphere_box", "katamari_hand_rotate_vectors", "katamari_hand_transform_points", "katamari_hand_integrate", "katamari_hand_sine", "katamari_hand_transform_chain", "katamari_hand_box_test", "katamari_hand_translate_multiply"};
+// pgr3-nx (2026-12-02): PGR3's own natives (cpu/hot/pgr3_hand_ids.h): pgr3_hand_natives, less the addresses of
+// pgr3_hand_off.
+bool Pgr3Own(uint32_t which) {
+  if (!REXCVAR_GET(pgr3_hand_natives))
+    return false;
+  const uint32_t address = kPgr3Address[which - kPgr3First];
+  char hex[16];
+  std::snprintf(hex, sizeof(hex), "%08X", address);
+  std::string off = REXCVAR_GET(pgr3_hand_off);
+  for (char& c : off)
+    c = char(std::toupper(static_cast<unsigned char>(c)));
+  return off.find(hex) == std::string::npos;
+}
 bool Own(uint32_t which) {
+  if (which >= kPgr3First)
+    return Pgr3Own(which);
   return which == kMemcpy           ? bool(REXCVAR_GET(banjo_hand_memcpy))
          : which == kMemset         ? bool(REXCVAR_GET(banjo_hand_memset))
          : which == kConstants      ? bool(REXCVAR_GET(banjo_hand_constants))
@@ -378,7 +405,10 @@ std::atomic<uint64_t> g_sizes[kNatives][34];
 // May run on several threads at once for the first call: every one of them stores the same value.
 uint8_t Init(uint32_t which) {
   const uint8_t state = banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, Own(which)) ? 2 : 1;
-  if (g_state[which] == 0)
+  if (g_state[which] == 0 && which >= kPgr3First)  // pgr3-nx
+    REXLOG_INFO("[hot] hand-written native of sub_{:08X} (pgr3_hand_natives / pgr3_hand_off): {}",
+                kPgr3Address[which - kPgr3First], state == 2 ? "ON" : "off");
+  else if (g_state[which] == 0)
     REXLOG_INFO("[hot] hand-written native of the {} ({}): {}", kNames[which], kKeys[which], state == 2 ? "ON" : "off");
   g_state[which] = state;
   return state;
@@ -633,6 +663,12 @@ void WriteCounts() {
 }
 
 }  // namespace
+
+// blur-nx (2026-11-16; pgr3-nx 2026-12-02): banjo_hot_guest.h. The inexact natives decline while a guarded call runs on
+// this thread, so the guard compares the exact copy with the original and the native runs only outside the compares.
+#if BANJO_HOT_GUARD_FORMS
+bool GuardBusy() noexcept { return Thread().depth != 0; }
+#endif
 
 Hook::Hook(const char* name_, const char* key_, PPCFunc* orig_, void (*native_)(PPCContext&, uint8_t*),
            void (*native_logged_)(PPCContext&, uint8_t*, Logged&),
@@ -1368,7 +1404,10 @@ void ForEachKey(void (*row)(void* user, const char* key, bool own), void* user) 
   }
   if (bulk) row(user, "banjo_cpu_native_bulk", REXCVAR_GET(banjo_cpu_native_bulk));
 #endif
-  for (uint32_t k = 0; k < ::banjo::hand::kNatives; ++k) row(user, ::banjo::hand::kKeys[k], ::banjo::hand::Own(k));
+  // pgr3-nx (2026-12-02): the base's natives by their keys; PGR3's (ids from kPgr3First: no entry in kKeys, which
+  // was a null name and the start-up's crash) under their master key.
+  for (uint32_t k = 0; k < ::banjo::hand::kPgr3First; ++k) row(user, ::banjo::hand::kKeys[k], ::banjo::hand::Own(k));
+  row(user, "pgr3_hand_natives", REXCVAR_GET(pgr3_hand_natives));
 }
 
 void Report() {
@@ -1393,7 +1432,8 @@ void Report() {
         sizes += b == 0 ? fmt::format(" [0: {}]", n) : fmt::format(" [{}-{}: {}]", 1u << (b - 1), (1ull << b) - 1, n);
       }
       if (calls)
-        REXLOG_INFO("[hot] hand-written native of the {}: {} calls so far, by size ({}):{}", ::banjo::hand::kNames[k],
+        REXLOG_INFO("[hot] hand-written native of the {}: {} calls so far, by size ({}):{}",
+                    k < ::banjo::hand::kPgr3First ? ::banjo::hand::kNames[k] : "PGR3 native",  // pgr3-nx
                     calls,
                     k == ::banjo::hand::kConstants ? "vectors" : k == ::banjo::hand::kFlush ? "words written" : "bytes",
                     sizes);

@@ -1,0 +1,8 @@
+# pgr3-nx (2026-12-02): hand.txt lines for the Audio Worker's mixer natives (app/src/cpu/hot/pgr3_hand_audio.h, its
+# first part; docs/pgr3-natives-audio-mix.md). Inexact (the user: "doing non-exact audio changes is permitted"): each
+# declines while the guard runs, so the guard compares the copy. All three functions already have machine copies
+# (localized_bulk.txt). 82412BF8 calls the four kernel imports of XAudio's lock itself (calls= by their import names:
+# the copies call them as __imp__ functions, there is no sub_824F09C8 etc.); the other two make no guest call.
+82412BF8 inexact calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # con4_stereo race: 747 of 3277 Audio Worker samples (9.3 % of a core), 657 in the ramp loop (3 tbl swaps, a stack store of the gain, a card test a vector); 4 vectors a step, cards once a channel, flush mode once, silent routes skipped
+82410420 inexact   # con4_stereo race: 826 of 3277 Audio Worker samples (10.9 % of a core), flat: 207 byte-swapped stack accesses, 180 carded stores, lfs/stfs conversions a sample; generated statement-for-statement translation, frame in locals, 165 invariant object words read once, cards once a range
+82414798 inexact   # con4_stereo race: 122 of 3277 Audio Worker samples (1.0 % of a core), 114 in the inlined memset (four word stores and a card test each 16 bytes); one memset with its cards, no division at 48 kHz; exact by construction

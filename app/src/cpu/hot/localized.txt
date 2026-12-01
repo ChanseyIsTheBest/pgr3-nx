@@ -1,2 +1,16 @@
 # pgr3-nx: the localized native copies (tools/localize_native.py --list; banjo-nx's method, docs/optimising-functions.md).
 # Katamari's list taken out; this game's come from its own profiles.
+# pgr3-nx (2026-12-02): the functions of PGR3's hand-written natives (hand.txt), each its own copy with the native in front.
+82412BF8 hand-written native in front of its copy (hand.txt)
+82410420 hand-written native in front of its copy (hand.txt)
+82414798 hand-written native in front of its copy (hand.txt)
+8239D0E0 hand-written native in front of its copy (hand.txt)
+823974B0 hand-written native in front of its copy (hand.txt)
+8242A3A8 hand-written native in front of its copy (hand.txt)
+8239A5D0 hand-written native in front of its copy (hand.txt)
+8242A488 hand-written native in front of its copy (hand.txt)
+8239AA98 hand-written native in front of its copy (hand.txt)
+8239BCF8 hand-written native in front of its copy (hand.txt)
+82233B40 hand-written native in front of its copy (hand.txt)
+8227BE80 hand-written native in front of its copy (hand.txt)
+8227D688 hand-written native in front of its copy (hand.txt)
