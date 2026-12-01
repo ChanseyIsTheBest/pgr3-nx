@@ -91,3 +91,13 @@ songs' stand-ins (originals left out), default.xex, gw.xex and the update's .xex
 are, and everything else LZ4-packed (`tools/lz4b_pack.py`, HC 9, 256 KB blocks) whether it saves or not, the user's
 choice over the guide's 95 % rule. Kept files are hard links. Made at D:\projectgothamracing3\game_packed (game data:
 never committed or shared): 6.0 GB -> 5.0 GB (with the 96 kbit/s music). LZ4 on 383 files: 4,594.3 MB -> 4,463.1 MB (-131 MB, 97.1 %).
+
+## Checked in Ryujinx (2026-12-01, run ryupack1: the packed folder, 400 s)
+
+The emulator's game folder pointed at game_packed (its `game_root` junction, put back after). Movies: 11 opened from
+their ZXC-packed H.265 stand-ins (MS_Games, Dolby_Digital, intro: 3,961 frames, in_london / in_nurb / in_nyc / in_tokyo /
+in_vegas / in_world, vidwall-1, load_air), decoded on the CPU (`pgr3_hevc_nvdec = false`: Ryujinx has no H.265 NVDEC;
+the first frame 431 ms there), no frame failed. Music: the front end's and the showroom's MP3 and the race's radio
+(`Layer2\HipHop\DrUmz.wma`) played from their Opus stand-ins ("Ogg Opus, 2 channels, pre-skip 312"; 67 s decoded in
+842 ms). The LZ4-packed data loaded through the menus to the race's loading screen. Not reached in 400 s: the race
+itself (the emulator's 3D speed), so the glare's queries were not exercised there.

@@ -703,6 +703,13 @@ u32 Pgr3EndZPass_hook(u32 /*device_va*/) {
 // ZFail and StencilFail 0. The count is a frame or two older than the console's (one frame); without real queries
 // (the PC) the answer is the one above.
 void Pgr3QueryIssue_hook(u32 query, u32 flags) {
+  {  // pgr3-nx (2026-12-01): whether the glare issues queries in a run, and whether they are counted on the GPU
+    static std::atomic<uint64_t> calls{0};
+    const uint64_t n = calls.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 3 || n % 5000 == 0)
+      RGPU_INFO("[pgr3] D3DQuery_Issue call {}: query {:08X}, flags {}, real occlusion queries {}", n, query, flags,
+                native::RealOcclusionOn() ? "on (counted on the GPU)" : "off (answered 1 sample)");
+  }
   if (!native::RealOcclusionOn())
     return;
   if (u8 *q = GuestPtr<u8>(query); q && (flags & 3)) {

@@ -30,8 +30,10 @@ The port: D:\projectgothamracing3\pgr3-nx (git, local commits only, the noreply 
 1. CG-13 (one flush mode, ON in the base's Switch build): its census met denormals in 44 of 65 windows, 97 % at one
    float getter (`sub_823A12E0`) whose meaning is unknown. Keep ON (the base's default, ~764,000 fewer FPSCR switches a
    second) or turn OFF for exactness.
-2. The occlusion queries answer "1 sample": the sun glare's occlusion is not measured. A real GPU query in Renut would
-   be new work.
-3. Relaxed floats, the media re-encodes (H.265 movies, Opus music), the installer's publication: yours.
+2. Done since: the sun glare's queries counted on the GPU on the Switch (renut_occlusion_real; the PC keeps "1
+   sample"); the movies as H.265 and the music as Opus (96 kbit/s, your choice), both checked in Ryujinx; the packed
+   game folder (ZXC movies, LZ4 the rest: 6.0 -> 5.0 GB); the stalled shader fixed (313 of 313); PGR3 at its own 30 fps
+   (frame_cap "Game", your choice "Keep 30 fps"), which brought back its speed motion blur (the five-city comparison).
+3. Relaxed floats, the installer's publication: yours.
 
 (To be completed at 22:37: measurements, package path, what's next, handoffs.)

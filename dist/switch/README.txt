@@ -9,7 +9,9 @@ code and the compiled shader cache.
 Credits: reNut's renderer by masterspike52 (its author permits its reuse in these ports), the ultimate base and the ports
 whose fixes it carries (docs/ultimate-fixes.md), renut-nx, sa2-nx (input, CPU items), NetherSX2_nx by NaGaa95 (the
 four-core layout, MIT), battd_nx (the GPU arena), bejeweled3-nx and the zuma ports (the hot-function method), rr6-nx
-(Renut at an XDK this old), hexic2-nx (the WMA title-playlist player). GPL-3.0 where the sources are.
+(Renut at an XDK this old), hexic2-nx (the WMA title-playlist player), kameo-nx, blur-nx, rr6-nx and culdcept-nx (the
+Bink movies as H.265, the NVDEC decoder), Gears-NX (real occlusion queries, the base's port 395). GPL-3.0 where the
+sources are.
 
 SD card layout
 --------------
@@ -33,17 +35,30 @@ the others        options that change the picture, one key away from renut.toml 
 
 What works (2026-12-01)
 -----------------------
-PC: the logos, the intro, the front end, the garage and races (London tested) draw as on the console; the music plays
-(the radio's WMA and the front end's MP3, through XMP title playlists).
-Ryujinx (the emulator): the front end and the 3D garage draw; races not reached there yet. Not run on a console.
+PC: the logos, the intro, the front end, the garage and races in all five cities (Tokyo, Las Vegas, New York, London,
+the Nurburgring) draw as the SDK's emulated GPU draws them (compared frame by frame); the music plays (the radio's WMA
+and the front end's MP3, through XMP title playlists); Geometry Wars runs from the garage's arcade cabinet and returns.
+Ryujinx (the emulator): the front end, the 3D garage, the Playtime menus to a race's loading screen; Geometry Wars;
+the movies from H.265 and the music from Opus (a game folder made as below). Not run on a console.
+
+Smaller game files (optional)
+-----------------------------
+The program also reads re-encoded stand-ins beside the game's files, made from your own copy with the port's tools
+(they are never shipped): NAME.bik.hevc[.lz4b] (the movies as H.265, 639 -> 216 MB; NVDEC decodes them), NAME.wma.opus
+and NAME.mp3.opus (the music as Opus at 96 kbit/s, 1,123 -> 656 MB) and NAME.lz4b (LZ4-packed data). A game folder with
+all of them: 6.0 -> 5.0 GB (tools/pgr3_movies_hevc.py, tools/pgr3_music_opus.py, tools/pgr3_pack_game.py). A plain
+NAME beside a stand-in still works; the plain disc folder needs none of this.
+
+Frame rate
+----------
+frame_cap = "Game" (pgr3.toml, the default): the game's own pace, 30 frames a second as on the Xbox 360 (PGR3 asks
+D3D for every second refresh; its speed motion blur is made for it). "Off": up to 60, smoother, the motion blur
+weaker. Geometry Wars runs at the display's rate either way.
 
 Known differences
 -----------------
-- The sun glare's occlusion is not measured (the game's occlusion queries answer "1 sample", as D3D does with no
-  reports): docs/pgr3-notes.md.
-- Geometry Wars (the garage's arcade cabinet) does not draw right yet: choosing it starts PGR3 again (as after a game of
-  it on the console). --pgr3_geometry_wars=true runs it, for tests.
-- One pixel shader of 313 (ps_807A8326331013D0, never seen drawn) is not in the shader package.
+- The sun glare's occlusion queries are counted on the GPU (renut_occlusion_real, on), a frame or two later than the
+  console's one; not yet seen in a race in the emulator (docs/pgr3-notes.md).
 
 Profiling
 ---------

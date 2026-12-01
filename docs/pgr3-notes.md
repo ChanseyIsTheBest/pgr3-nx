@@ -336,5 +336,5 @@ ran at the display's pace or faster (72-98 game frames a second in a PC race), a
 movement in one frame. With `--frame_cap=30` the blur comes back as the reference's (Tokyo 142-148 s). Fixed:
 `frame_cap = "Game"`, the new default (katamari_keys.cpp, the menu's first choice): the game's own interval, read at
 CreateDevice (`renutSetPresentationInterval`): 2 -> 30, 4 -> 20, 8 -> 15 frames a second, otherwise as "Off" (Geometry
-Wars and other games that ask for every refresh). "Off" stays for players who want 60 (smoother, the blur weaker). On
+Wars and other games that ask for every refresh). "Off" stays for players who want 60 (smoother, the blur weaker). The user, asked whether to keep the console's 30 by default: "Keep 30 fps". On
 the PC's vsynced window the 30 cap measured 24-29 game frames a second (its release aligns to the display's refresh).
