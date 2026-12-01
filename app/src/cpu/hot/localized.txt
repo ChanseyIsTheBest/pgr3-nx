@@ -15,3 +15,5 @@
 8227BE80 hand-written native in front of its copy (hand.txt)
 8227D688 hand-written native in front of its copy (hand.txt)
 8227D090 hand-written native in front of its copy (hand.txt)
+822291F0 hand-native candidate (2026-12-02 batch: Main XThread, 3.4 % of a core on the London grid)
+8241DA20 hand-native candidate (2026-12-02 batch: the Audio Worker)

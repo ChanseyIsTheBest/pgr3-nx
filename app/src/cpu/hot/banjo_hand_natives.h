@@ -2876,5 +2876,11 @@ template <class S>
 #include "cpu/hot/pgr3_hand_audio_fx.h"  // the Audio Worker: XAudio's voice effects
 #include "cpu/hot/pgr3_hand_main.h"    // the Main XThread
 #include "cpu/hot/pgr3_hand_worker.h"  // the game workers (XT@822819E8)
+#include "cpu/hot/pgr3_hand_main2.h"    // pgr3-nx (2026-12-02 batch): the Main XThread, batch 2
+#include "cpu/hot/pgr3_hand_main3.h"    // the Main XThread, batch 3
+#include "cpu/hot/pgr3_hand_stream.h"   // the Main XThread while driving
+#include "cpu/hot/pgr3_hand_worker2.h"  // the worker threads, batch 2
+#include "cpu/hot/pgr3_hand_audio3.h"   // the Audio Worker, batch 3
+#include "cpu/hot/pgr3_hand_lzx.h"      // the LZX decoder
 
 }  // namespace banjo::hand
