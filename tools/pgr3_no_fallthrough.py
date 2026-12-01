@@ -49,8 +49,16 @@ def main():
     ap.add_argument('folder')
     ap.add_argument('--hash', action='append', default=[], help='a shader hash (16 hex digits, either case)')
     ap.add_argument('--min-cases', type=int, default=0, help='also every dispatcher of at least this many cases')
+    # pgr3-nx (2026-12-01): the list of the shaders whose GLSL blew up (tools/pgr3_no_fallthrough_hashes.txt).
+    ap.add_argument('--hash-file', action='append', default=[],
+                    help='a file of shader hashes, one a line (# starts a comment)')
     a = ap.parse_args()
     wanted = {h.lower() for h in a.hash}
+    for path in a.hash_file:
+        for line in open(path, encoding='utf-8'):
+            line = line.split('#', 1)[0].strip()
+            if line:
+                wanted.add(line.lower())
     done = 0
     for name in sorted(os.listdir(a.folder)):
         if not name.endswith('.hlsl'):

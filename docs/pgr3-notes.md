@@ -338,3 +338,21 @@ movement in one frame. With `--frame_cap=30` the blur comes back as the referenc
 CreateDevice (`renutSetPresentationInterval`): 2 -> 30, 4 -> 20, 8 -> 15 frames a second, otherwise as "Off" (Geometry
 Wars and other games that ask for every refresh). "Off" stays for players who want 60 (smoother, the blur weaker). The user, asked whether to keep the console's 30 by default: "Keep 30 fps". On
 the PC's vsynced window the 30 cap measured 24-29 game frames a second (its release aligns to the display's refresh).
+
+## The sun glare in Ryujinx, and uam on the blown-up shaders (2026-12-01)
+
+Three long Ryujinx runs aimed at a Tokyo race to see the glare's queries counted (out/ryu_glare.toml: the city route,
+every press '@4r'). ryuglare1 reached the race's countdown at 529 s and then ran at about 1.5 game frames a second: the
+run ended before the glare drew (on the PC its first query comes about 4 s of game time after the race starts).
+ryuglare2 stopped at the options screen (one press used up while a screen loaded); START also accepts that screen, so
+the route now ends with three STARTs. ryuglare3 started the race's load and **crashed in uam** (Ryujinx: an invalid
+access at address 0 in nv50_ir's `BanjoLiveness::build`), compiling a run-time variant of `ps_96ACDB44E6073A72`: 647 KB
+of GLSL, from a 105 KB shader whose dispatcher has 64 cases. The PC's uam fails on the same variant (the DKSH cache
+build: "uam failed for 2861C6F38491592A", no message), so it is the shader, not the emulator; a console would meet it
+at that race's load as well.
+
+It is the stalled shader's blow-up again (SPIRV-Cross duplicating fall-through tails): 33 pixel shaders' GLSL passes
+300 KB (23 of them 1.2-1.7 MB; 58-78 cases each). `tools/pgr3_no_fallthrough.py --hash-file
+tools/pgr3_no_fallthrough_hashes.txt` now rewrites those 33 and `807A8326331013D0` before translation (the same
+execution: each case ends with the jump its fall-through stood for). A dispatcher's case count alone does not pick them
+(shaders of 56-84 cases stay under 300 KB), hence the list.

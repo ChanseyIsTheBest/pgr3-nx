@@ -40,7 +40,9 @@ if ($LASTEXITCODE -ne 0) { throw "renut_early_alpha.py failed" }
 # drawn) is one loop of a switch whose cases fall through into each other; SPIRV-Cross copied each case's whole tail into
 # it (51,000 lines of GLSL) and uam ran 29 minutes without finishing. tools/pgr3_no_fallthrough.py ends each case of
 # that switch with a jump to the next case's label (`pc = N; continue;`, the same order of work): 3,608 lines, 2 s.
-& $py (Join-Path $root "tools\pgr3_no_fallthrough.py") $early --hash 807a8326331013d0
+# The same for the 33 pixel shaders whose GLSL passed 300 KB the same way (23 of them over 1.2 MB; uam crashed on a
+# run-time variant of one, 96ACDB44E6073A72, in Ryujinx at a Tokyo race's load): tools/pgr3_no_fallthrough_hashes.txt.
+& $py (Join-Path $root "tools\pgr3_no_fallthrough.py") $early --hash-file (Join-Path $root "tools\pgr3_no_fallthrough_hashes.txt")
 if ($LASTEXITCODE -ne 0) { throw "pgr3_no_fallthrough.py failed" }
 $env:BANJO_HLSL_OVERRIDE = $early
 $env:BANJO_DEKO3D_SPIRV_DIR = $spirv
