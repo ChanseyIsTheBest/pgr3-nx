@@ -429,3 +429,98 @@ only). The console ran at CPU 2397 MHz, GPU 1228.8 MHz.
   code instead of the state machine; its note counts 83 such PGR3 shaders, code 0.13x) is the fix for it and its kind,
   and its XenosRecomp hunk applies to this port as it is. `484F06FA` has real loops (jumps back 30->17, 32->17, 34->13,
   38->8, 40->4), which port 475 leaves as a state machine: those need structured loops or less pressure (to look at).
+
+## The garage fixed, the race measured (2026-12-01/02, the user: 14 hours on the console, CPU 1020 / GPU 460 / memory 1600)
+
+**The garage's 0.4 fps: fixed.** The base's port 475 (e471b444's XenosRecomp change: an acyclic shader as straight-line
+code under `if (skipTo <= position)` instead of the `while (true) switch (pc)` state machine) applies to this port's
+translator as it is; all 83 of PGR3's state-machine shaders are acyclic (166 census lines, two passes). Then the 31
+pixel shaders that still spilled exactly 8,192 bytes a warp: XenosRecomp's `cubeMapDirections[16]` (the cube op's
+direction, read back by the cube fetch at an index in texCoord.z) was a local array read at a computed index, so all of
+it sat in local memory. New: `RENUT_CUBE_SLOTS` (the translator defines it for a shader with a cube fetch whose CF
+instructions each run at most once, the number of cube ops in its text, 1-16; `RENUT_CUBE_REGISTERS=0` turns it off):
+the directions in registers, written and read by selects, the same values for every index the array defines (an index
+no op wrote reads the struct's zero). The DKSH (tools/dksh_compare.py, the PC tool's uam):
+
+| | before | port 475 | + cube registers |
+|---|---|---|---|
+| shaders spilling | 62 | 31 | 0 |
+| at 255 registers | 29 | 0 | 0 |
+| spill a warp, all shaders | 1,014,784 B | 253,952 B | 0 |
+| code, all shaders | 6.28 MB | 3.70 MB | 3.66 MB |
+| registers on average | 57.2 | 31.0 | 31.0 |
+
+`ps_529F1AF6DF7EF7AE` 255 -> 47 registers, 25 KB -> 0; `ps_484F06FA13023A8A` 63 -> 46, 8 KB -> 0. On the console the
+garage and the car select hold 29-30 fps (GPU 4-16 ms a frame). The old shaders also faulted the GPU at a race's load
+(deko3d's queue flush raised an error: con3_v0old), the watchdog port 475's note describes. Cache v7/v8: 1,822 / 2,185
+variants (12.8 / 14.2 MB, against v6's 22.6 MB).
+
+**The race (Playtime, Tokyo, the accelerator held; console runs con4-con6).** 15-20 fps. The render thread 37-49 ms a
+frame (diagnostics on or off alike), the GPU 25-30 ms, 2,500-3,400 draws a frame. The render thread waits 5-6 ms a
+frame for the deko3d command stage on core 3 (23 ms in the London race), where the game's Audio Worker (XAudio's render
+callback, 39-62 % of a core, priority 0x2B) outranks the stage (0x2E). The render thread's own cost is flat:
+FastDrawLocked 10.5 %, memmove 6.3 %, WholeGeometryTry 5.9 %, PmullHash 5.0 % (about 85 cached streams a frame hashed
+whole, ~214 KB each, for a page their cards say was written), FillTextures 5.0 %, PushFloatConstants 5.0 %.
+`tools/pgr3_profile_functions.py` (per thread and function, and the CPU by kind) and `tools/pgr3_gpu_profile_sum.py`
+(the GPU profile over a time range) read the logs; `tools/pgr3_console_run.py` runs the console unattended (the race
+route in the toml's input_script: out/con_race*.toml).
+
+- `audio_speaker_config = 1` (analog stereo): PGR3 still fills all six channels (`[audio] channels` 1876 of 1876 frames
+  each): it mixes 5.1 whatever XAudioGetSpeakerConfig says.
+- The London race (the user's, con2): the stream cache full (115 of 128 MB, 212 copies refused in a 10 s window, each
+  converted and uploaded again every frame): `banjo_renut_stream_cache_mb = 384` (the heap had 1.4 GB unused).
+- The user's London race also showed vertex explosions; it ran 70 run-time uam compiles (the generic variants drawn
+  meanwhile) and its GPU region was at 800 MB. The Tokyo runs with cache v8 (no compiles in the race) showed none in
+  their screenshots: not yet explained.
+
+### The start grid, the page hashes and the hand-written natives (2026-12-02)
+
+**A repeatable measurement: the race's start grid.** The Playtime route without the accelerator (out/con_start_*.toml)
+leaves the car on the grid with the same view in every run: 20.5 fps, the render thread 48.2 ms a frame, the GPU 29.1 ms,
+about 3,400 draws a frame, the same to a tenth in every 10 s window (con7). The render thread is the frame's limit there.
+Its profile (2,861 samples, `tools/pgr3_profile_functions.py --below-fps 25`): FastDrawLocked 19.7 % of a core,
+PmullHash 9.0, WholeGeometryTry 7.3, PushFloatConstants 7.1, FillTextures 6.1, memmove 3.6, ConvertVertices 3.2,
+PagesClean 3.2, CapturePool::Give 3.2.
+
+**`pgr3_renut_page_hashes` (render/draw.cpp, on; exact).** On the grid about 66 cached vertex copies a frame (~213 KB
+each) were hashed whole because their store cards showed a written page, and none had changed (0 stale caught). A
+copy's range now also keeps a hash per 4 KB page (taken the first time a whole hash finds it unchanged); a later check
+rehashes only the pages written since the copy was last proven (`g_page_serial`, which PagesClean updates; the page
+before the range counts as its first, PagesClean's own rule), each compared with its kept hash. All six places that
+hashed a copy whole (vertex ranges, whole buffers, index ranges, fetch copies) go through `SameAsProven`. The grid (con9b
+against con7, the same settings): 10,100 MB of rehashing every 600 frames became 47 MB; the render thread 48.2 -> 46.5 ms,
+20.5 -> 21.3 fps. (con9, the first try, stopped at start: banjo_hot_guest.cpp's enhancement rows read a null name for
+the new native ids; fixed.)
+
+**`banjo_deko3d_command_stage_float`** (the deko3d command stage may run on cores 1-2 while core 3 is busy): on the grid
+the stage's play time 2.1-2.7 s every 10 s became 0.6-0.7 s and the render thread's waits for it 0.4-1.0 s became 0.1 s,
+with the frame rate within the driving runs' noise: kept on in the test tomls, not yet in the defaults.
+
+**The hand-written natives (the user: "10 hand written native audio functions ... some on the main xthread as well and
+the game worker", "doing non-exact audio changes is permitted").** Written by three helpers from the console's race
+profiles, each from the function's machine copy: docs/pgr3-natives-audio-mix.md, docs/pgr3-natives-audio-fx.md,
+docs/pgr3-natives-worker-main.md (what each function is, its hot instructions, the native, its declines). Ten audio
+(inexact: they decline while the guard runs), three exact (the guard compares them):
+
+| Function | Thread | What it is | Hot share (race) |
+|---|---|---|---|
+| 82410420 | Audio Worker | XAudio's stereo-to-5.0 reverb | 10.9 % of a core |
+| 82412BF8 | Audio Worker | XAudio's router (the ramped channel mixes) | 9.3-14.5 % |
+| 82414798 | Audio Worker | a frame buffer's format change (a memset) | 1.0 % |
+| 8239D0E0 | Audio Worker | a biquad low-pass | 7.6 % |
+| 823974B0 | Audio Worker | a four-band crossover compressor | 4.0 % |
+| 8242A3A8 / 8242A488 | Audio Worker | mono / stereo 16-bit PCM sources | 4.3 / 2.2 % |
+| 8239A5D0 | Audio Worker | a first-order filter | 3.6 % |
+| 8239AA98 | Audio Worker | a level meter (bit-exact) | 1.4 % |
+| 8239BCF8 | Audio Worker | the rear-channel matrix and level follower (bit-exact) | 1.1 % |
+| 82233B40 | Main XThread | the frustum cull | 1.7 % |
+| 8227BE80 | XT@822819E8 | a skeleton's hierarchy pass | 1.7 % |
+| 8227D688 | XT@822819E8 | a pose set's per-record copy | 1.3 % |
+
+Infrastructure: app/src/cpu/hot/pgr3_hand_ids.h (ids after the base's 24), pgr3_hand_common.h (blur-nx's helpers:
+big-endian loads and carded stores, `pgr3::Runs<S>()`, PGR3_CALL_VIRTUAL), `banjo::hot::GuardBusy` (banjo_hot_guest),
+the keys `pgr3_hand_natives` (all) and `pgr3_hand_off` (addresses turned off one by one). Each function has a
+localized.txt line (its own copy: reached through virtual calls, the bulk list gives a hand.txt function none).
+Declined by the helpers, with reasons in their notes: 82412378, 82414610, 8242DF98, 82419730, 821B12D0 (the LZX
+decoder, not a wait loop), 8226E568, 8227D090 (the next candidate), 82282810, 823BBE18, 823BB6E0, 82246730, 82248128,
+82349870, 821CD0B0.
