@@ -88,6 +88,9 @@ tools, 03 shader containers version 0x0E, 04 NORMAL2's vertex input, 05 relaunch
 playlists (WMA / MP3, the XMP controller enum looks inverted), 07 scan tools for a new XDK, 08 real occlusion queries
 read before they are issued, 09 Ogg Opus song stand-ins, 10 `input_script` presses counted in controller reads, 11
 SPIRV-Cross's fall-through blow-up, 12 **uam's register allocator use-after-free** (the base's own Switch builds carry
-the same compiler).
+the same compiler), 13 `frame_cap` "Game" (the game's own presentation interval), 14 `XamLoaderLaunchTitle`'s
+launch path read from freed memory (a base bug the patches' compile check found). The set for the base's current
+commit: out\handoffs\for_base_e471b444 (rebased onto e471b444, 06 merged with port 472, the base's defaults; every
+changed file syntax-checked with the base's flags; sent to you at 21:15).
 
 (To be completed at 22:37.)
