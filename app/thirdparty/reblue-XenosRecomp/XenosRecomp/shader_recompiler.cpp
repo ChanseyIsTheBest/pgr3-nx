@@ -555,7 +555,8 @@ void ShaderRecompiler::recompile(const VertexFetchInstruction& instr, uint32_t a
                 indent();
                 print("r{}.", instr.dstRegister);
                 printDstSwizzle(instr.dstSwizzle, false);
-                println(" = vfetchBound(g_BoundFetch({0}), g_VertexFetchSlot(g_BoundFetch({0}).x), r{1}.{2}, {3}, {4}, {5}).{6};",
+                // pgr3-nx (2026-12-02): the slot by boundFetchIndex (shader_common.h), a constant where the type word is.
+                println(" = vfetchBound(g_BoundFetch({0}), g_VertexFetchSlot(boundFetchIndex(g_BoundFetch({0}))), r{1}.{2}, {3}, {4}, {5}).{6};",
                     inputIndex, full.srcRegister, SWIZZLES[full.srcSwizzle], full.isIndexRounded ? "true" : "false",
                     instr.signedRfModeAll ? "true" : "false", int32_t(instr.expAdjust), sourceSwizzle);
             }

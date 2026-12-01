@@ -616,3 +616,42 @@ The user: "look how sonic and sega all stars racing fixed its vertex explosions"
   animated backdrop too; both fixed with `rr6_frames_ahead = 0` ("Frames ahead 0 fixes it performance is still good").
   PGR3 runs with 1, and its animation worker writes every frame's skin palettes to memory the GPU fetches (sub_8227D090,
   24 bytes a bone): the same shape. To be measured: the cost of 0 on the start grid and while driving.
+
+### Pixel-identical shader work: the reordered blocks (2026-12-02; the user: "pixel identical gpu and shader optimisations")
+
+**Measuring the console's own variants.** tools/deko3d_shader_stats.py builds its variants from pipeline lists, whose
+keys lack what the renderer adds at run time (the bools, the alpha function, the fetch conversions): its world shader
+compiled to 1,455 instructions where the console runs ~375. `banjo_deko3d_variant_log` writes every pipeline's real
+constants (deko3d_variants.txt; keep the lines with ` 903=`: the others are the generic prebuild variants, drawn only
+while the specialised one compiles), and tools/pgr3_variant_stats.py compiles exactly those with the PC build of uam,
+per shader weighted by the console's GPU profile (`--stage vs` for the vertex shaders, `--base-glsl` for a before /
+after).
+
+**Where it went.** The world shader ps_484F06FA13023A8A (London grid: 7.7 ms of the GPU's 28.9 at 720 + SMAA) and the
+reflection-map shader ps_D61DCF2AB92BF2EA are port 475's reordered state machines: each Xenos CF block runs under
+`if (skipTo <= position)`. After a jump on a per-pixel predicate (`if (!p0) skipTo = 27`) skipTo is no longer a
+constant the compiler folds, so every later block kept a select, a compare and a branch to the shader's end: 32 selects,
+18 compares and 15 branches in the world shader's console variants (375 instructions, 42.5 GPRs).
+
+**The change (XenosRecomp shader_recompiler.cpp, exact: the same statements in the same order).** (1) A block that no
+edge of the reordered graph jumps over, with no block before it able to end the shader, is reached by every run with
+skipTo equal to its position: its guard is always true and is dropped (2,658 of 3,856 blocks over 166 shaders). After it
+skipTo is a constant again and the compiler folds the chain that follows. (2) A guarded block whose only predecessor is
+the block before it, which goes nowhere else, runs exactly when that one runs: it is nested inside it without a test of
+its own (424 blocks). `RENUT_REORDER_UNGUARD=0` / `RENUT_REORDER_CHAINS=0` in the shader build's environment turn
+them off.
+
+| | before | after |
+|---|---|---|
+| ps_484F06FA13023A8A (77 console variants) | 375 instructions, 42.5 GPRs, 32 flow | 279, 31, 2 |
+| ps_D61DCF2AB92BF2EA | 168 | 124 |
+| the top 16 pixel shaders, by GPU time | | -17 % |
+| the top vertex shaders, by GPU time | | -17.5 % |
+| **London start grid, 720 + SMAA (con32 / con33)** | **GPU 30.37 ms a frame** | **26.03 ms** |
+| **Tokyo start grid (con31 / con34)** | **GPU 29.18 ms** | **26.15 ms** |
+
+No run-time compile in either run (the DKSH cache rebuilt for the new text from the card's own pipeline list and the
+variant log). The SD card's previous cache and package are kept in out/sd_pull/.
+
+**Tried and not kept:** uam's dmc flags (shared scoreboard barrier 1048576, uniform phi 4194304; cache
+deko3d_shaders_f5244351.bin): the London grid's GPU 27.03 ms against 26.03 with the default flags 1471.

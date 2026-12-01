@@ -8182,6 +8182,44 @@ u32 DrawStreamKeys(const GuestDevice &device, const DrawCall &call, const Shader
   return n;
 }
 
+// pgr3-nx (2026-12-02, the user: "pixel identical gpu and shader optimisations"): a bound fetch's byte order in its
+// type word as well (bits 22-23, bit 24 set), the order of its stream source. shader_common.h's vfetchBound takes it
+// from there when the bit is set, else from the fetch slot (slot & 3) as before; a pipeline that has the type words as
+// constants (FetchSpecWords: 920-923, 980-984) then swaps each fetched word the one known way: Project Gotham Racing
+// 3's bound-fetch vertex shaders (vs_CAFD4C8595F5CD6B and vs_D0E0CD0495F77299 under Tokyo's ps_385C40D2E7A78580, 642
+// draws a frame; vs_4100C208869D1B3D) computed all four swaps and a pick for every word, about 400 of their 700-840
+// instructions. CheckBoundFetchEndians compares it with the slot the copy wrote and clears the bit where they differ
+// (an export window, a control-point fetch): the same value either way.
+REXCVAR_DEFINE_BOOL(pgr3_bound_fetch_endian, true, "Renut",
+                    "pgr3-nx: a bound vertex fetch's byte order in its type word too, so the pipelines that have the "
+                    "type as a constant swap each word one known way (the same values). false: from the fetch slot at "
+                    "run time, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+inline bool BoundFetchEndianOn() {
+  static const bool on = REXCVAR_GET(pgr3_bound_fetch_endian);
+  return on;
+}
+void CheckBoundFetchEndians(SharedConstants &sc, u32 bound_entries) {
+  if (!BoundFetchEndianOn())
+    return;
+  for (u32 bits = bound_entries; bits; bits &= bits - 1) {
+    u32 &word = sc.bound_fetch[std::countr_zero(bits)][3];
+    if (!(word & (1u << 24)))
+      continue;
+    const u32 index = sc.bound_fetch[std::countr_zero(bits)][0];
+    const u32 slot_endian = index < 96 ? (sc.vertex_fetch_slots[index] & 3u) : 0u;
+    if (((word >> 22) & 3u) == slot_endian)
+      continue;
+    word &= ~(7u << 22);
+    MarkShared(sc, &word, sizeof(word));
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+      RGPU_INFO("[renut] pgr3_bound_fetch_endian: fetch {} reads its slot in order {}, its source said another: the "
+                "order left to the slot for this draw",
+                index, slot_endian);
+  }
+}
+
 // The vertex inputs the shader reads from its declaration by an index other
 // than the vertex index (vfetchBound): each described from the declaration's
 // element for it. Returns the fetch constants (bit i = index 64 + i) whose
@@ -8211,6 +8249,8 @@ u32 DescribeBoundFetches(const GuestDevice &device, const DrawCall &call, const 
       sc.bound_fetch[i][1] = u32(e.Offset) / 4;
       sc.bound_fetch[i][2] = src.stride / 4;
       sc.bound_fetch[i][3] = BoundDeclType(u32(e.Type)) & 0x3FFFFFu;
+      if (BoundFetchEndianOn())  // pgr3-nx (2026-12-02): its byte order and fetch index too (shader_common.h)
+        sc.bound_fetch[i][3] |= (1u << 24) | ((src.endian & 3u) << 22) | (1u << 30) | ((fetch_index - 64u) << 25);
       mask |= 1u << (fetch_index - 64);
       if (entries)
         *entries |= 1u << i;  // banjo-nx (2026-10-26)
@@ -13235,6 +13275,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       MarkShared(sc, &sc.vertex_fetch_data, sizeof(sc.vertex_fetch_data));
 #endif
   }
+  CheckBoundFetchEndians(sc, bound_entries);  // pgr3-nx (2026-12-02)
 
   // The float constants (the groups the recording says changed), then the shared constants' marked lines.
   static constexpr u32 kNoRegisters[8] = {};
@@ -16986,6 +17027,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     MarkShared(sc, &sc.vertex_fetch_data, sizeof(sc.vertex_fetch_data));
     MarkShared(sc, &sc.vertex_fetch_bytes, sizeof(sc.vertex_fetch_bytes));
   }
+  CheckBoundFetchEndians(sc, bound_entries);  // pgr3-nx (2026-12-02)
   if (g_dump_fetch) {
     static uint32_t logged = 0;
     if (logged++ < 24)

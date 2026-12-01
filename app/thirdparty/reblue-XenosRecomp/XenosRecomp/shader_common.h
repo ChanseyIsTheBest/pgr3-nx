@@ -1276,12 +1276,25 @@ float4 vfetchBoundDecode(uint4 w, uint format, bool isSigned, bool isInteger, bo
     return result;
 }
 
+// pgr3-nx (2026-12-02, pgr3_bound_fetch_endian): the element's fetch index (x) also in its type word (bits 25-29: index
+// - 64, bit 30 set when it is there; render/draw.cpp DescribeBoundFetches): a pipeline that has the type word as a
+// constant reads the fetch's slot word at a constant place (the call site's g_VertexFetchSlot) instead of by an index
+// read from the draw's constants. The same index: x where the bit is clear.
+uint boundFetchIndex(uint4 element)
+{
+    return ((element.w >> 30u) & 1u) != 0u ? 64u + ((element.w >> 25u) & 31u) : element.x;
+}
+
 float4 vfetchBound(uint4 element, uint slot, float indexValue, bool roundIndex, bool signedRfMode, int expAdjust)
 {
     // banjo-nx: word by word (its offset and stride come from the draw's constants, not the call site).
     const int index = int(roundIndex ? floor(indexValue + 0.5) : floor(indexValue));
     const uint address = (slot & ~0x3u) + uint(index * int(element.z) + int(element.y)) * 4u;
-    const uint endian = slot & 0x3u;
+    // pgr3-nx (2026-12-02, pgr3_bound_fetch_endian): the byte order in the element's type word too (bits 22-23, bit 24
+    // set when it is there; render/draw.cpp DescribeBoundFetches, the slot's own order): a pipeline that has the type
+    // word as a constant (920-923, 980-984) then swaps each word one known way instead of all four and a pick. The same
+    // value: the slot's order (slot & 3) where the bit is clear.
+    const uint endian = ((element.w >> 24u) & 1u) != 0u ? ((element.w >> 22u) & 3u) : (slot & 0x3u);
     uint4 w;
     w.x = vfetchSwap(loadVertexFetchData(address), endian);
     w.y = vfetchSwap(loadVertexFetchData(address + 4), endian);
