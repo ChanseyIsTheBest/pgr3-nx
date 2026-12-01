@@ -365,3 +365,40 @@ the GPU (462,208, 187,200, 194,208 samples in the console's units), 4,180 answer
 over a second while the emulator compiled), 0 with 0 samples (the sun was not hidden in that stretch). No uam compile in
 the race (the DKSH cache v4), no crash. The units (render scale 1080 / 600 squared and one host sample against the
 game's MSAA divided out) are derived, not measured against a console.
+
+## uam's crash fixed in the compiler (2026-12-01, the user: "could you fix this uam issue?")
+
+The rewrite above keeps the shaders small; the compiler itself still crashed on the blown-up variant, and any other
+shader that spills the same way would meet it. Reproduced on the PC: `tools/switch_shaders.ps1 -Original` translates
+the shaders without the rewrite into out/deko3d_shaders_original (GLSL only, nothing packaged); the crashing variant's
+text rebuilt from the Ryujinx log (the shader's GLSL with its ten `#define SPIRV_CROSS_CONSTANT_ID_` lines: 647,361
+bytes, the size the log gives). The PC's uam: a segmentation fault after 5 s; Windows' crash record: an access
+violation in `nv50_ir::Interval::overlaps`; uam built with AddressSanitizer (devkitPro's MSYS2 clang, as
+tools/deko3d_build_tools.sh, `-fsanitize=address`): **a heap use-after-free in the register allocator**,
+`GCRA::checkInterference` reading a `ValueDef` freed by `SpillCodeInserter::run`'s `delete_Instruction`.
+
+Cause (Mesa's nv50_ir, not the base's passes): coalescing copies a joined value's definitions into its representative
+(`rep->defs.insert(...)`, and into an intermediate representative when joins chain); after a failed round,
+`GCRA::cleanup(false)` removed only what each joined value still listed itself. The spill code runs before it and
+deletes pseudo instructions (OP_SPLIT defines several values); a deleted instruction unlinks each definition from its
+own value's list only, so the copies in the representatives pointed at freed memory and the next round read them.
+Fixed (app/thirdparty/uam/mesa-imported/codegen/nv50_ir_ra.cpp): after a failed round every value's definitions are
+rebuilt from the instructions that are left (no old entry is read); a round that succeeds is unchanged. The sanitized
+build then compiles the variant cleanly (a 100 KB DKSH).
+
+Also (nv50_ir_peephole.cpp, the base's BanjoLiveness for GlobalSink and Remat, flags 65536 and 262144): its tables are
+two of blocks x values bytes and every pass of its fixed point made and dropped two rows a block; now at most 16 Mi
+cells a table (32 MB for the two; over that the two passes leave the function as it is: they only move or copy
+instructions) and the two scratch rows made once. `UAM_LIVENESS_STATS` (the PC tool) prints each function's size.
+
+Checked (`tools/uam_ab_compare.py`: the old and the fixed uam on every shipping shader, DKSH byte for byte): 307 of 313
+the same; the crashing variant fails with the old (0xC0000005) and compiles with the new; 6 differ (ps_529F1AF6DF7EF7AE
+and five vertex shaders). The old uam built with AddressSanitizer reads no freed memory on those 6, so their difference
+is the stale but live entries the old cleanup left in the lists (definitions an intermediate representative kept, or
+ones the spill code moved to a spill slot): the next round worked from them, and a joined value whose list still held
+another value's definitions joined that value too (`coalesceValues` sets `join` for every value in the list) without
+an interference check, which can put two live values in one register. The fixed compiler starts every round from the
+instructions, so those 6 shaders' new code is the one to trust; the DKSH cache is rebuilt from nothing with it (no
+merge: a merge would keep the old builds of those shaders). The cache's compiler tag is unchanged (every other shader
+compiles as before). The PC tool's uam is the fixed build (out/deko3d_tools/uam-build/uam.exe; the old one kept in
+out/deko3d_tools/uam-old); the Switch NRO compiles the same source for its run-time compiles.
