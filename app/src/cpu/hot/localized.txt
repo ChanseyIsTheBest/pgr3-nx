@@ -17,3 +17,6 @@
 8227D090 hand-written native in front of its copy (hand.txt)
 822291F0 hand-native candidate (2026-12-02 batch: Main XThread, 3.4 % of a core on the London grid)
 8241DA20 hand-native candidate (2026-12-02 batch: the Audio Worker)
+82251088 hand-written native in front of its copy (hand.txt; the 2026-12-02 batch, Main XThread)
+824788D0 hand-written native in front of its copy (hand.txt: the base's XDK memcpy, n_82C111C0)
+82478FF0 hand-written native in front of its copy (hand.txt: the base's XDK memset, n_82C116F0)

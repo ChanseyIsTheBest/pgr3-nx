@@ -242,3 +242,38 @@ record or palette range on the stack area, the global records or the palette ove
   pgr3_hand_worker.h. The exhaustive pack test and the local native-against-original check (section above). Not run:
   the guard in the game (tools/run_pc_verify.ps1 needs a PC rebuild and a visible game run to a race), a console race.
   Id kN8227D090 (pgr3_hand_ids.h, already there).
+
+## Batch 2 (2026-12-02 morning; profile con44, Tokyo driving, the current build)
+
+Picked from `tools/pgr3_profile_functions.py --below-fps 31` and `tools/switch_hot_pcs.py` on
+out/console_runs/con44_tokyo_drive_gpu/rex/rex_profile.log (ELF out/elf/renut_plain_0603_layerab is that build).
+
+| Function | Thread | Console share | Verdict |
+|---|---|---|---|
+| **sub_82251088** | Main XThread | 4.0 % of the thread (148 samples), 2.2 % of a core | **native** (exact, pgr3_hand_main2.h) |
+| sub_8225FA20 / sub_8225F8A8 | XT@822819E8 | inside sub_8226E568's copy: 322 of 636 samples | prefetch natives tried, taken out (slower: below) |
+| **sub_824788D0** (memcpy) | all | inlined in 50 copies; n_8219FA18's alone 0.4 % of the Main XThread | **the base's n_82C111C0** attached |
+| **sub_82478FF0** (memset) | all | inlined in 34 copies (3152 samples in the PC profile) | **the base's n_82C116F0** attached |
+| sub_8233F580, sub_8233F800 | Main XThread | 1.7 %, 1.0 % | declined: linked-list walks, the samples on the nodes' +5 byte (misses) |
+| n_824F7F48, n_821CE950, n_82246A88, n_8222E470, n_821D4958, n_82233480, sub_82249D70 | Main XThread | 0.5-0.8 % each | declined: flat over large copies or on dependent record loads (misses) |
+| sub_8239E4D0 | Audio Worker | 30 of 1648 samples | not this batch: flat (a butterfly with card checks) |
+
+**sub_82251088** (the per-entry pass over the track's object table): 74 of its 148 samples were the entries it skips
+(the bitmap pointer and byte reloaded per entry, the count reloaded at the loop's end). The native is the generated
+statements transcribed (the same loads, stores with their cards, calls with the same arguments, context registers),
+with a run of clear bits passed a bitmap byte at a time; when such a run ends the loop it leaves r3-r10 as the copy's
+last skipped entry does. hand.txt: exact=r1,r3-r10 calls= its ten callees. Console (con45, the same route): 148 -> 91
+samples (2.5 % of the thread), the game unchanged to the end of the route.
+
+**The samplers, tried and taken out** (prefetch natives: they write nothing and decline, the copy runs as before). The copy's binary search
+over the 16-bit key times is a chain of dependent loads; the native remembers each track's answer (host table, by the
+track's address), brackets t from it, loads the search's whole probe path for that answer at once (no load waits on
+another) and checks every probe against it; then prefetches the two keys' data. When the check fails it walks the
+search itself. Console (con46, the same route): sub_8226E568's copy went from 50.6 % to 65.9 % of the worker's samples. The
+native's own first key load took the miss the copy's search had (54 samples), the table and the check about 20,
+the copy's search and data loads still missed (25 + 20), and each call now moved 22 vector registers through the
+context (a member with a native loses the by-reference form). Taken out the same morning.
+
+**memcpy / memset**: PGR3's XDK runtime routines are the ones the base's natives were written from (listings compared
+with the natives' descriptions: the save of r3 at -8(r1) and its reload, the forward copy by source alignment; the
+memset's ctr = n + 1, byte head, four stw a block); their hand.txt lines had been left out with Katamari's.

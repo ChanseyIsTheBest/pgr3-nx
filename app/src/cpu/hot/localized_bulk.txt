@@ -2,7 +2,6 @@
 82412BF8 PC profile (prof1): 5138 samples, 240 instructions
 82410420 PC profile (prof1): 4423 samples, 1972 instructions
 821B0AA8 PC profile (prof1): 4340 samples, 330 instructions
-82478FF0 PC profile (prof1): 3152 samples, 40 instructions
 8225FA20 PC profile (prof1): 2111 samples, 153 instructions
 8239A5D0 PC profile (prof1): 1517 samples, 92 instructions
 82233B40 PC profile (prof1): 1461 samples, 261 instructions
@@ -16,9 +15,7 @@
 82487A68 PC profile (prof1): 799 samples, 37 instructions
 823E22C8 PC profile (prof1): 795 samples, 83 instructions
 823BBE18 PC profile (prof1): 770 samples, 55 instructions
-82251088 PC profile (prof1): 769 samples, 247 instructions
 823974B0 PC profile (prof1): 717 samples, 743 instructions
-824788D0 PC profile (prof1): 711 samples, 264 instructions
 82260208 PC profile (prof1): 677 samples, 246 instructions
 8222E470 PC profile (prof1): 652 samples, 87 instructions
 82249D70 PC profile (prof1): 650 samples, 229 instructions
