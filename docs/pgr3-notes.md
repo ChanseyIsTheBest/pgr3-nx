@@ -402,3 +402,9 @@ instructions, so those 6 shaders' new code is the one to trust; the DKSH cache i
 merge: a merge would keep the old builds of those shaders). The cache's compiler tag is unchanged (every other shader
 compiles as before). The PC tool's uam is the fixed build (out/deko3d_tools/uam-build/uam.exe; the old one kept in
 out/deko3d_tools/uam-old); the Switch NRO compiles the same source for its run-time compiles.
+
+Ryujinx with the fixed uam (run ryuglare6, the Tokyo race, 25 min): no crash; 109 run-time compiles, 0 failed (the
+Switch build's uam is the fixed source); the glare's queries: 1,600 answers with the GPU's count, 374 of them 0
+samples (the sun hidden), 395 not in yet. The DKSH cache rebuilt from nothing with the fixed uam (v5, 1,236 variants),
+then the race's run-time variants added (v6: 1,713 variants, 22.6 MB, 0 failed); package
+builds/2026-12-01_1638_pgr3_switch_0.2.1 (the NRO, the cache, frame_cap "Game").
