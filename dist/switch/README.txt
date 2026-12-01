@@ -58,7 +58,8 @@ weaker. Geometry Wars runs at the display's rate either way.
 Known differences
 -----------------
 - The sun glare's occlusion queries are counted on the GPU (renut_occlusion_real, on), a frame or two later than the
-  console's one; not yet seen in a race in the emulator (docs/pgr3-notes.md).
+  console's one (checked in the emulator: the counts reach the game every few frames); the PC answers "1 sample" as
+  before (docs/pgr3-notes.md).
 
 Profiling
 ---------

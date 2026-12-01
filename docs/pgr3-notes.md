@@ -356,3 +356,12 @@ It is the stalled shader's blow-up again (SPIRV-Cross duplicating fall-through t
 tools/pgr3_no_fallthrough_hashes.txt` now rewrites those 33 and `807A8326331013D0` before translation (the same
 execution: each case ends with the jump its fall-through stood for). A dispatcher's case count alone does not pick them
 (shaders of 56-84 cases stay under 300 KB), hence the list.
+
+**The glare's queries in Ryujinx (run ryuglare5, a Tokyo daytime race at about 9 game frames a second, docked 1080):**
+with the never-issued answer fixed (S_OK, no counts, as the console's GetData; S_FALSE there had stopped every glare
+query, run ryuglare4), the game issued its query (40C604A0) every frame it could: the report ring made, then counts from
+the GPU (462,208, 187,200, 194,208 samples in the console's units), 4,180 answers with a count and 1,818 "not in yet"
+(S_FALSE: the game keeps the source's last value that frame), 2 never issued or stale (the first, and one that waited
+over a second while the emulator compiled), 0 with 0 samples (the sun was not hidden in that stretch). No uam compile in
+the race (the DKSH cache v4), no crash. The units (render scale 1080 / 600 squared and one host sample against the
+game's MSAA divided out) are derived, not measured against a console.
