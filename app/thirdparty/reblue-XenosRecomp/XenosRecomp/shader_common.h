@@ -536,6 +536,74 @@ float4 tfetch3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float
     return g_Texture3DDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
 }
 
+#if defined(RENUT_RECOMP) && defined(RENUT_CUBE_SLOTS)
+// pgr3-nx (2026-12-02, the console's garage and races): the cube ops' directions in registers. The array below is read
+// at an index the shader computes (the fetch's texCoord.z), so the shader compiler keeps all of it in local memory: 256
+// bytes a pixel, 8 KB a warp, in 31 of PGR3's pixel shaders after port 475. The translator defines RENUT_CUBE_SLOTS (1-16)
+// only for a shader with a cube fetch whose control flow runs each cube op at most once (no loops, calls or jumps
+// back): then cube() writes slot cubeMapIndex < RENUT_CUBE_SLOTS, and a read of slot i is the array's: the direction
+// stored there, or 0 (the struct starts zeroed) for an i no op wrote. The same conversion of the index (uint of a float).
+struct CubeMapData
+{
+    float3 d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, d14, d15;
+    uint cubeMapIndex;
+};
+#define RENUT_CUBE_SET(j) cubeMapData.d##j = select(index == j##u, value.xyz, cubeMapData.d##j)
+#define RENUT_CUBE_GET(j) r = select(i == j##u, cubeMapData.d##j, r)
+float3 renutCubeDirection(CubeMapData cubeMapData, float z)
+{
+    const uint i = (uint)z;
+    float3 r = float3(0.0, 0.0, 0.0);
+    RENUT_CUBE_GET(0);
+#if RENUT_CUBE_SLOTS > 1
+    RENUT_CUBE_GET(1);
+#endif
+#if RENUT_CUBE_SLOTS > 2
+    RENUT_CUBE_GET(2);
+#endif
+#if RENUT_CUBE_SLOTS > 3
+    RENUT_CUBE_GET(3);
+#endif
+#if RENUT_CUBE_SLOTS > 4
+    RENUT_CUBE_GET(4);
+#endif
+#if RENUT_CUBE_SLOTS > 5
+    RENUT_CUBE_GET(5);
+#endif
+#if RENUT_CUBE_SLOTS > 6
+    RENUT_CUBE_GET(6);
+#endif
+#if RENUT_CUBE_SLOTS > 7
+    RENUT_CUBE_GET(7);
+#endif
+#if RENUT_CUBE_SLOTS > 8
+    RENUT_CUBE_GET(8);
+#endif
+#if RENUT_CUBE_SLOTS > 9
+    RENUT_CUBE_GET(9);
+#endif
+#if RENUT_CUBE_SLOTS > 10
+    RENUT_CUBE_GET(10);
+#endif
+#if RENUT_CUBE_SLOTS > 11
+    RENUT_CUBE_GET(11);
+#endif
+#if RENUT_CUBE_SLOTS > 12
+    RENUT_CUBE_GET(12);
+#endif
+#if RENUT_CUBE_SLOTS > 13
+    RENUT_CUBE_GET(13);
+#endif
+#if RENUT_CUBE_SLOTS > 14
+    RENUT_CUBE_GET(14);
+#endif
+#if RENUT_CUBE_SLOTS > 15
+    RENUT_CUBE_GET(15);
+#endif
+    return r;
+}
+#define RENUT_CUBE_DIRECTION(data, z) renutCubeDirection(data, z)
+#else
 struct CubeMapData
 {
 	#ifdef REBLUE_RECOMP
@@ -551,12 +619,14 @@ struct CubeMapData
     #endif
     uint cubeMapIndex;
 };
+#define RENUT_CUBE_DIRECTION(data, z) (data).cubeMapDirections[z]
+#endif
 
 float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
 {
 #ifdef RENUT_RECOMP
     return renutSigns(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex],
-        cubeMapData.cubeMapDirections[texCoord.z]), resourceDescriptorIndex, samplerDescriptorIndex);
+        RENUT_CUBE_DIRECTION(cubeMapData, texCoord.z)), resourceDescriptorIndex, samplerDescriptorIndex);
 #else
     return g_TextureCubeDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z]);
 #endif
@@ -758,19 +828,19 @@ float4 getCompTexLod3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex
 float4 getCompTexLodCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
 {
     return float4(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].CalculateLevelOfDetailUnclamped(
-        g_SamplerDescriptorHeap[samplerDescriptorIndex], cubeMapData.cubeMapDirections[texCoord.z]), 0.0, 0.0, 0.0);
+        g_SamplerDescriptorHeap[samplerDescriptorIndex], RENUT_CUBE_DIRECTION(cubeMapData, texCoord.z)), 0.0, 0.0, 0.0);
 }
 
 float4 tfetchCubeLevel(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData, float lod)
 {
     return renutSigns(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].SampleLevel(g_SamplerDescriptorHeap[samplerDescriptorIndex],
-        cubeMapData.cubeMapDirections[texCoord.z], lod), resourceDescriptorIndex, samplerDescriptorIndex);
+        RENUT_CUBE_DIRECTION(cubeMapData, texCoord.z), lod), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
 float4 tfetchCubeBias(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData, float bias)
 {
     return renutSigns(g_TextureCubeDescriptorHeap[renutDescriptor(resourceDescriptorIndex)].SampleBias(g_SamplerDescriptorHeap[samplerDescriptorIndex],
-        cubeMapData.cubeMapDirections[texCoord.z], bias), resourceDescriptorIndex, samplerDescriptorIndex);
+        RENUT_CUBE_DIRECTION(cubeMapData, texCoord.z), bias), resourceDescriptorIndex, samplerDescriptorIndex);
 }
 
 // Xenos rcpf / rsqf: infinities become 0 rather than clamping to FLT_MAX.
@@ -1545,7 +1615,57 @@ float4 tfetchTexcoord(uint swappedTexcoords, float4 value, uint semanticIndex)
 float4 cube(float4 value, inout CubeMapData cubeMapData)
 {
     uint index = cubeMapData.cubeMapIndex;
+#if defined(RENUT_RECOMP) && defined(RENUT_CUBE_SLOTS)
+    // pgr3-nx (2026-12-02): slot `index` of the registers (see CubeMapData); index < RENUT_CUBE_SLOTS here.
+    RENUT_CUBE_SET(0);
+#if RENUT_CUBE_SLOTS > 1
+    RENUT_CUBE_SET(1);
+#endif
+#if RENUT_CUBE_SLOTS > 2
+    RENUT_CUBE_SET(2);
+#endif
+#if RENUT_CUBE_SLOTS > 3
+    RENUT_CUBE_SET(3);
+#endif
+#if RENUT_CUBE_SLOTS > 4
+    RENUT_CUBE_SET(4);
+#endif
+#if RENUT_CUBE_SLOTS > 5
+    RENUT_CUBE_SET(5);
+#endif
+#if RENUT_CUBE_SLOTS > 6
+    RENUT_CUBE_SET(6);
+#endif
+#if RENUT_CUBE_SLOTS > 7
+    RENUT_CUBE_SET(7);
+#endif
+#if RENUT_CUBE_SLOTS > 8
+    RENUT_CUBE_SET(8);
+#endif
+#if RENUT_CUBE_SLOTS > 9
+    RENUT_CUBE_SET(9);
+#endif
+#if RENUT_CUBE_SLOTS > 10
+    RENUT_CUBE_SET(10);
+#endif
+#if RENUT_CUBE_SLOTS > 11
+    RENUT_CUBE_SET(11);
+#endif
+#if RENUT_CUBE_SLOTS > 12
+    RENUT_CUBE_SET(12);
+#endif
+#if RENUT_CUBE_SLOTS > 13
+    RENUT_CUBE_SET(13);
+#endif
+#if RENUT_CUBE_SLOTS > 14
+    RENUT_CUBE_SET(14);
+#endif
+#if RENUT_CUBE_SLOTS > 15
+    RENUT_CUBE_SET(15);
+#endif
+#else
     cubeMapData.cubeMapDirections[index] = value.xyz;
+#endif
     ++cubeMapData.cubeMapIndex;
 
     return float4(0.0, 0.0, 0.0, index);
