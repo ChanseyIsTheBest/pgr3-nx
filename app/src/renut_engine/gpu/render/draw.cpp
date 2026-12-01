@@ -2114,6 +2114,76 @@ uint64_t ExactHash(const void *data, size_t size) {
   return e.hash;
 }
 
+// pgr3-nx (2026-12-02, the console's race start grid: ~66 cached copies a frame, ~213 KB each, hashed whole because
+// their store cards showed a written page, 0 of them changed: PmullHash 9 % and PagesClean 3 % of the render thread at
+// 1020 MHz). pgr3_renut_page_hashes: a copy's range also keeps one hash per 4 KB page (built the first time a whole
+// hash finds it unchanged), and a later check rehashes only the pages found written since the copy was last proven
+// (g_page_serial, which PagesClean has just brought up to date), comparing each with its kept hash. Exact by the same
+// argument as the whole hash: a page not written since the copy was proven is the cards' proof (the rule CardsProve
+// already uses); a written page is compared with the bytes the copy was made from. The page before the range counts as
+// its first page (a store marks its first byte's page only: PagesClean's rule). Ranges outside the physical views, a
+// copy never proven, or a table slot another range holds: the whole hash, as before.
+REXCVAR_DEFINE_BOOL(pgr3_renut_page_hashes, true, "Banjo/Renut",
+                    "pgr3-nx: a cached vertex / index / fetch range whose store cards show a written page rehashes only "
+                    "its written pages (a hash per 4 KB page kept with it) instead of the whole range. Exact. false: "
+                    "the whole range, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+struct PageHashed {
+  const u8 *data = nullptr;
+  size_t size = 0;
+  uint64_t whole = 0;            // the whole range's hash these pages were taken from (the copy's)
+  std::vector<uint64_t> pages;   // the range's bytes within each page it touches, in order
+};
+PageHashed g_page_hashed[8192];
+uint64_t g_page_hash_stats[4] = {};  // [0] checks by pages, [1] bytes rehashed, [2] bytes not rehashed, [3] built
+
+// Whether [data, data + size) still holds the bytes whose whole hash is 'hash', given that the cards were read for it
+// in this interval (CardsProve, false) and it was last proven in interval 'proven'.
+bool SameAsProven(const u8 *data, size_t size, uint64_t proven, uint64_t hash) {
+  static const bool on = REXCVAR_GET(pgr3_renut_page_hashes);
+  // (CardsProve read this range's cards, and so updated its pages' serials, only with the store cards on.)
+  const u32 offset = on && size && proven != UINT64_MAX && banjo::renut_gpu::StoreCardsOn() ? PhysicalOf(data)
+                                                                                            : UINT32_MAX;
+  if (offset == UINT32_MAX || size > 0x20000000u - offset || size < 8192)
+    return ExactHash(data, size) == hash;
+  const uintptr_t k = (reinterpret_cast<uintptr_t>(data) >> 4) ^ (uintptr_t(size) * 0x9E3779B1u);
+  PageHashed &e = g_page_hashed[(k ^ (k >> 13)) & 8191];
+  const u32 first = offset >> 12, last = u32((uint64_t(offset) + size - 1) >> 12);
+  if (e.data == data && e.size == size && e.whole == hash && e.pages.size() == last - first + 1) {
+    const u32 lo = u32(proven);
+    size_t rehashed = 0;
+    bool same = true;
+    for (u32 page = first; page <= last && same; ++page) {
+      const bool written = g_page_serial[page] >= lo || (page == first && page != 0 && g_page_serial[page - 1] >= lo);
+      if (!written)
+        continue;
+      const size_t begin = page == first ? 0 : size_t(page) * 4096u - offset;
+      const size_t end = page == last ? size : size_t(page + 1) * 4096u - offset;
+      rehashed += end - begin;
+      same = banjo::renut_gpu::ContentHash64(data + begin, end - begin) == e.pages[page - first];
+    }
+    ++g_page_hash_stats[0];
+    g_page_hash_stats[1] += rehashed;
+    g_page_hash_stats[2] += size - rehashed;
+    if (!same)
+      e.data = nullptr;  // the range changed: the copy is dropped, and the slot with it
+    return same;
+  }
+  if (ExactHash(data, size) != hash)
+    return false;
+  e.data = data;
+  e.size = size;
+  e.whole = hash;
+  e.pages.resize(last - first + 1);
+  for (u32 page = first; page <= last; ++page) {
+    const size_t begin = page == first ? 0 : size_t(page) * 4096u - offset;
+    const size_t end = page == last ? size : size_t(page + 1) * 4096u - offset;
+    e.pages[page - first] = banjo::renut_gpu::ContentHash64(data + begin, end - begin);
+  }
+  ++g_page_hash_stats[3];
+  return true;
+}
+
 uint64_t HashGuestStream(const StreamKey &key) {
   // banjo-nx: banjo_renut_pmull_hash (the PMULL CRC-64 on ARM).
   return banjo::renut_gpu::ContentHash64(key.guest, size_t(key.count) * key.stride);
@@ -6003,7 +6073,7 @@ bool CachedIndexDraw(const IndexKey &key, const DrawCall &call, Geometry &g) {
         CardsProve(key.src, size_t(key.count) * (key.is32 ? 4 : 2), c.proven_flush, c.hash)) {
       c.proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
     } else if (c.proven_flush != g_flush_serial) {
-      const bool same = ExactHash(key.src, size_t(key.count) * (key.is32 ? 4 : 2)) == c.hash;
+      const bool same = SameAsProven(key.src, size_t(key.count) * (key.is32 ? 4 : 2), c.proven_flush, c.hash);  // pgr3-nx
       g_card_diag[7] += same && c.proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
       banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * (key.is32 ? 4 : 2), !same,
                                         c.exact_frame == g_stream_cache_frame);
@@ -6687,7 +6757,7 @@ bool ProveStreamCopy(const StreamKey &key, CachedStream &c) {
         CardsProve(key.guest, size_t(key.count) * key.stride, c.proven_flush, c.hash)) {
       c.proven_flush = g_flush_serial;
     } else if (c.proven_flush != g_flush_serial) {
-      const bool same = ExactHash(key.guest, size_t(key.count) * key.stride) == c.hash;
+      const bool same = SameAsProven(key.guest, size_t(key.count) * key.stride, c.proven_flush, c.hash);  // pgr3-nx
       banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * key.stride, !same,
                                         c.exact_frame == g_stream_cache_frame);
       c.exact_frame = g_stream_cache_frame;
@@ -6716,7 +6786,7 @@ bool ProveIndexCopy(const IndexKey &key, CachedIndices &c) {
     if (c.proven_flush != g_flush_serial && CardsProve(key.src, bytes, c.proven_flush, c.hash)) {
       c.proven_flush = g_flush_serial;
     } else if (c.proven_flush != g_flush_serial) {
-      const bool same = ExactHash(key.src, bytes) == c.hash;
+      const bool same = SameAsProven(key.src, bytes, c.proven_flush, c.hash);  // pgr3-nx
       banjo::renut_gpu::CountExactCheck(bytes, !same, c.exact_frame == g_stream_cache_frame);
       c.exact_frame = g_stream_cache_frame;
       if (!same) {
@@ -6816,7 +6886,7 @@ const FetchPoolEntry *FetchPoolCopy(const u8 *src, u32 size) {
       e.proven_flush = g_flush_serial;
       return &e;
     }
-    const bool same = ExactHash(src, size) == e.hash;
+    const bool same = SameAsProven(src, size, e.proven_flush, e.hash);  // pgr3-nx
     banjo::renut_gpu::CountExactCheck(size, !same, e.exact_frame == g_stream_cache_frame);
     e.exact_frame = g_stream_cache_frame;
     if (same) {
@@ -7176,7 +7246,7 @@ bool ProveCopyRange(const u8 *guest, size_t bytes, C &c) {
   if (c.proven_flush != g_flush_serial && CardsProve(guest, bytes, c.proven_flush, c.hash)) {
     c.proven_flush = g_flush_serial;
   } else if (c.proven_flush != g_flush_serial) {
-    const bool same = ExactHash(guest, bytes) == c.hash;
+    const bool same = SameAsProven(guest, bytes, c.proven_flush, c.hash);  // pgr3-nx
     banjo::renut_gpu::CountExactCheck(uint64_t(bytes), !same, c.exact_frame == g_stream_cache_frame);
     c.exact_frame = g_stream_cache_frame;
     if (!same) {
@@ -7994,7 +8064,7 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
             CardsProve(key.guest, size_t(key.count) * key.stride, cached->proven_flush, cached->hash)) {
           cached->proven_flush = g_flush_serial;  // banjo-nx: banjo_renut_store_cards
         } else if (cached->proven_flush != g_flush_serial) {
-          const bool same = ExactHash(key.guest, size_t(key.count) * key.stride) == cached->hash;
+          const bool same = SameAsProven(key.guest, size_t(key.count) * key.stride, cached->proven_flush, cached->hash);  // pgr3-nx
           g_card_diag[7] += same && cached->proven_flush != UINT64_MAX && banjo::renut_gpu::StoreCardsVerifyOn();
           banjo::renut_gpu::CountExactCheck(uint64_t(key.count) * key.stride, !same,
                                             cached->exact_frame == g_stream_cache_frame);
@@ -18480,6 +18550,14 @@ void AdvanceStreamCacheFrameLocked() {
     RGPU_INFO("[renut] vertex streams read from kept export results (sasrt_renut_exports_held): {} in 300 frames; {} kept",
               g_held_reads, g_held_exports.size());
     g_held_reads = 0;
+  }
+  // pgr3-nx (2026-12-02): pgr3_renut_page_hashes' line, every 600 frames.
+  if ((g_stream_cache_frame + 1) % 600 == 0 && (g_page_hash_stats[0] || g_page_hash_stats[3])) {
+    RGPU_INFO("[renut] page hashes (pgr3_renut_page_hashes), 600 frames: {} checks by their written pages ({:.1f} MB "
+              "rehashed, {:.1f} MB not), {} ranges' pages hashed after a whole hash",
+              g_page_hash_stats[0], double(g_page_hash_stats[1]) / 1048576.0,
+              double(g_page_hash_stats[2]) / 1048576.0, g_page_hash_stats[3]);
+    std::fill(std::begin(g_page_hash_stats), std::end(g_page_hash_stats), 0);
   }
   if (++g_stream_cache_frame % 60)
     return;
