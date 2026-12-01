@@ -526,7 +526,8 @@ banjo_renut_diag_gpu_shaders = true
 # (its present interval rounded every frame to 33 or 50 ms); the frame cap holds 30 and a frame rate between 20 and 30
 # shows as it is. configs/banjo_pacing_game.toml puts the game's own pacing back.
 target_refreshRate = -1
-frame_cap = "Off"
+# pgr3-nx: "Game", the game's own pace (PGR3 at 30 as on the 360; the user: "Keep 30 fps"); "Off" for up to 60.
+frame_cap = "Game"
 
 # ---- Controls per player (2026-10-21, from sa2-nx). Keep these sections at the END of the file: in TOML every line
 # after a [section] header belongs to that section. ----
