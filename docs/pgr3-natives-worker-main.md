@@ -2,7 +2,8 @@
 
 The user: natives "on the main xthread as well and the game worker as well". Batch: thirteen functions from the
 console race profile, by thread. Three EXACT natives written (pgr3_hand_main.h, pgr3_hand_worker.h; hand.txt lines in
-app/src/cpu/hot/hand_worker_main.draft.txt); the other ten examined and declined, each with its reason below.
+app/src/cpu/hot/hand_worker_main.draft.txt); the other ten examined and declined, each with its reason below. A second
+step (the same day) wrote the fourth, sub_8227D090 (the skin palette), from the plan this batch left for it.
 
 Method: docs/hand-and-machine-optimising-guide.md section 3 (the gate; condition 5, a cost a rewrite removes, decides).
 Profile: out/console_runs/con4_stereo/rex/rex_profile.log with the ELF app/out/switch/renut (the same build), shares
@@ -16,7 +17,7 @@ used.
 |---|---|---|---|
 | sub_821B12D0 | XT@82252AB0 (two threads) | 6-8 % of a core each, 86 % of their samples | not a wait loop: the LZX decoder; declined (size) |
 | sub_8226E568 | XT@822819E8 | 6.0 % | declined: memory-bound key search and key loads in its members |
-| sub_8227D090 | XT@822819E8 | 2.1 % | declined in this batch; the next candidate (plan below) |
+| **sub_8227D090** | XT@822819E8 | 2.1 % | **native** (second step) |
 | **sub_8227BE80** | XT@822819E8 | 1.7 % (45 of 758) | **native** |
 | sub_82282810 | XT@822819E8 | 1.3 % | declined: flat over an 18-member tree |
 | **sub_8227D688** | XT@822819E8 | 1.3 % (37 of 758) | **native** |
@@ -29,7 +30,8 @@ used.
 | sub_821CD0B0 | Main XThread | 0.8 % | declined: 36 instructions, nothing to remove |
 
 Expected saving (the removable part of each function's samples; to be measured): sub_82233B40 about 1 % of a core
-on the Main XThread; sub_8227BE80 about 0.7-0.8 % and sub_8227D688 about 0.5-0.7 % of a core on XT@822819E8.
+on the Main XThread; sub_8227BE80 about 0.7-0.8 % and sub_8227D688 about 0.5-0.7 % of a core on XT@822819E8;
+sub_8227D090 its stack, pack and store part (not measured on its own: the 2.1 % is the report's share of its own code).
 
 ## The natives
 
@@ -124,6 +126,63 @@ wrap or cross the physical view, a destination past src + 64 that overlaps the s
 r1+180 or the context's +0..+8, a source over r1+80..88, the count word under the stores made before it is read, the
 frame over the context.
 
+### sub_8227D090 - the skin palette (XT@822819E8; written in the second step)
+
+What it is: r3 = the pose (+0 the skeleton: bone count n at +0, inverse-bind records from +1744; +16 the global
+records; 28 bytes a bone: a quaternion, then a translation), r4 = the palette. It stores the back chain and r3 / r4 at
+r1+372 / r1+380, calls sub_8227C300 (r4 = n - 1: the hierarchy pass, through sub_8227BE80), stores 0 at r1+80, then per
+bone: G and B loaded (two lvlx/lvrx/vor quaternions, two lvlx/lvrx/vsldoi 12-byte translations), twelve vmsum4fp128 of
+sign-flipped lane blends compose them, the quaternion-to-matrix terms (vaddfp, vmulfp, vsubfp), the 3x4 rows transposed
+through 19 stvx to r1+96..r1+304 (two read back with lvx128 for the second and third pack), three vpkd3d128 (float16 x
+4) and six stvewx: 24 bytes at (r4 & ~3) + 24 i. Every bone also stores G at r1+240 and stores and reloads the palette
+pointer (r1+380), the counter (r1+80) and r31 (r1+372).
+
+What the native removes (pgr3_hand_worker.h, namespace n_8227D090): the 19 stack stvx and the four stack round trips
+of every bone but the last (each bone writes the same slots before it reads any of them, and nothing else reads them:
+only the last bone's values survive; the last bone makes all its stores in the original's order, so the slots end
+with the original's bytes), the two lvx128 reloads (the registers they reload), the float16 pack as scalar code with a
+float compare and branches per lane (as integer NEON on four lanes), the six card-checked stvewx (one 24-byte store a
+bone, one card range for the call, marked after the stores), the flush-mode check of every bone (set once before the
+first; nothing in the loop turns it off) and the two 16-byte lvlx/lvrx/vor triples (one load each: the merged loads of
+tools/localize_native.py). The arithmetic is the copy's statements as they are (simde_mm_dp_ps, the blends, the same
+operands in the same order), and so are the 12-byte loads. On the A57 the per-bone body is 284 instructions
+(aarch64-none-elf-g++ with the Switch shard's flags), straight-line apart from the copy's two aligned-lvrx tests.
+
+Exactness:
+- The pack: the copy's statements are integer apart from `temp.f32 != temp.f32 || temp.f32 > 65504.0f` on |x|; for a
+  non-negative float, bit order is value order and every NaN's bits are above 0x7F800000, so the test is
+  `|x| bits > 0x477FE000` (a denormal is below it with or without the flush mode). Checked for all 2^32 inputs, in IEEE
+  and FTZ|DAZ mode: the scalar form (the PC's) and the NEON form (through simde's NEON emulation, whose vshlq_u32 is
+  ARM's: the count from the low signed byte, 0 past 31) equal the copy's statements on every input, and the word and
+  byte layout of the two stvewx (h3 << 16 | h2, then h1 << 16 | h0, big-endian) on random vectors. A deliberately
+  wrong threshold (0x477FE001) shows as exactly 2 inputs, so the test sees one-input differences.
+- The stack: the slots the last bone writes are the slots every bone writes (a straight loop body); a decline keeps the
+  records and the palette off the stack area (r1-1024 .. r1+32), so no load of a later bone can see a slot the native
+  skipped, and no palette store can change a slot the original reloads.
+- Memory order: each bone loads its records before it stores its palette bytes, as the original, so a palette over
+  later bones' records (allowed) gives the original's bytes. The pose's +0 / +16 are read once, before the call: the
+  declines keep the global records and the palette off them, and sub_8227C300 writes only the global records 0..n-1,
+  the pose's +748 and its stack below this frame.
+- Registers: r1 (64-bit adds to the r1 sub_8227C300 returns, as the original), r3 (the last palette pointer), r4, r6,
+  r7 (r1-relative), r5 = n - 1, r8 = r9 = 4, r10 = n (0 without bones), v0-v13 the last bone's (v0, v12, v13 the vspltw
+  of the packs, v1 / v5 / v9 the loop's constants); f8-f13 and the rest as sub_8227C300's copy leaves them; the flush
+  mode on after a loop. hand.txt: exact=r1,r3-r10,v0-v13 calls=8227C300. The guard does not compare v0-v13 of this hook
+  (kSkip: sub_8227BE80's native inside sub_8227C300 leaves them as it found them).
+- A local check (outside the game, PC flags of banjo_hot_guest.cpp): the native, its running and its logged form,
+  against the original statements (o_sub_8227D090, sub_8227C300 and sub_8227BE80 included) on synthetic poses, 12000
+  cases (n = 0..100 and 2^31, the hierarchy pass run or up to date, palette misaligned, over a page boundary, over
+  later bones' global or inverse-bind records, r1 with its upper half set, values around the float16 clamp and
+  denormals): every byte of an 8 MB guest memory, the whole guest context and the flush mode compared, the logged form's
+  log rolled back to the starting memory (every store noted), no decline. In the 3972 cases that cannot make a NaN
+  (3310 with bones) everything is bit-identical. Where NaNs arise (NaN / infinity inputs, or palette halves read back as
+  floats by later bones) only NaN signs differ (0x7FFF / 0xFFFF halves, NaN words and lanes), and the generated copy
+  alone differs from the original statements in exactly as many cases: the compiler's operand order of a commutative
+  add or multiply picks which NaN propagates, in the copy as in the native.
+
+Declines (before any store): r1 not 16-aligned or near either end of the address space, the pose's +0..+751 or the
+count word on the stack area, n >= 2^24, a record or palette range that wraps 4 GB or crosses the physical view, a
+record or palette range on the stack area, the global records or the palette over the pose's +0..+19.
+
 ## Declined, and why
 
 - **sub_821B12D0** (both XT@82252AB0 threads, 252 of 294 and similar samples): checked first as a possible wait loop:
@@ -140,15 +199,12 @@ frame over the context.
   part (lvehx/lvsl/vperm emulation for two halfwords, vupkd3d128 decode, vrefp, the rsqrte reconstruction) is maybe
   a third; a native of the samplers could cut that third but not the misses, and must keep the search's probe
   sequence exactly. Left for a later batch.
-- **sub_8227D090** (2.1 %): the skin palette: per bone the global record times the inverse-bind record (twelve
-  vmsum4fp128), a 3x4 matrix, packed to float16 (vpkd3d128) and stored as 24 bytes. Removable costs exist: 16
-  vector stores of intermediates to the stack every bone (only the last bone's survive), the float16 pack as scalar
-  code with a compare and branches per lane (fcmpe s30,s18: 12 samples), six card-checked stvewx a bone, the counter
-  and pointer through r1+80 / r1+380. Plan for the next batch: start from the copy's loop body (330 statements),
-  keep its arithmetic as it is (simde_mm_dp_ps, the same macros), execute the stack stores only on the last bone and
-  forward the three stack reloads from the registers, the pack as integer NEON (the generated formula is integer-only
-  apart from `> 65504.0f`, which is `bits > 0x477FE000` on |x|), the six word stores as one 24-byte store. Not done
-  in this batch: too long to transcribe safely without a build to check it.
+- **sub_8227D090** (2.1 %): declined in the first step (too long to transcribe safely without a build to check it),
+  written in the second from this plan: "start from the copy's loop body, keep its arithmetic as it is, the stack
+  stores only on the last bone with the reloads forwarded, the pack as integer NEON, the six word stores as one
+  24-byte store" (section above; the samples: the float16 pack's fcmpe s30,s18 with 12, the stack stores, the
+  card-checked stvewx, the counter and pointer through r1+80 / r1+380; the plan counted 16 stack stvx, the listing has
+  19).
 - **sub_82282810** (1.3 %): 38 samples spread over a 0x7b7c-byte copy with 18 members (no window above 4 samples):
   nothing a rewrite of the root removes.
 - **sub_823BBE18** (XT@8228E150, 26 samples): a product node of an expression tree: for each child a virtual call
@@ -175,3 +231,14 @@ frame over the context.
   post_codegen, then the dense guard on the PC or Ryujinx (banjo_hot_guard_calls 4000 / period 64): 0 repeating
   differences expected; then a console race with stack samples for the before/after shares.
 - The ids: kN82233B40, kN8227BE80, kN8227D688 (pgr3_hand_ids.h); pgr3_hand_off can turn each off by its address.
+- sub_8227D090 (second step): hand.txt line (exact=r1,r3-r10,v0-v13 calls=8227C300; also in the draft file),
+  localized.txt line, `python -I tools/post_codegen.py` run (n_8227D090.h now asks the native first, sub_8227C300 in
+  the context form through Calls_8227D090; the function left the bulk shards for banjo_hot_all.h; kSkip v0-v13 as
+  before). The same run also rewrote n_824FA1F8.h and n_8228AED8.h: a scratch regeneration with and without the new
+  hand.txt / localized.txt lines differs only in n_8227D090.h and the lists, so those two came from list edits made
+  since the previous run (localized_bulk.txt at 00:38). PC syntax check of banjo_hot_guest.cpp and shards 2 and 9
+  (the PC build's flags): no errors, no warnings from the native; aarch64-none-elf-g++ with the Switch shard's flags
+  and -Wall -Wextra on the real n_8227D090.h (Fast and Logged instantiated): no errors, no warnings located in
+  pgr3_hand_worker.h. The exhaustive pack test and the local native-against-original check (section above). Not run:
+  the guard in the game (tools/run_pc_verify.ps1 needs a PC rebuild and a visible game run to a race), a console race.
+  Id kN8227D090 (pgr3_hand_ids.h, already there).

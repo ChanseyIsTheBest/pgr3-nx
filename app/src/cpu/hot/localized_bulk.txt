@@ -405,7 +405,7 @@
 8216EAE0 PC profile (prof1): 9 samples, 50 instructions
 8222F5E0 PC profile (prof1): 8 samples, 107 instructions
 822846A0 PC profile (prof1): 8 samples, 139 instructions
-824FA1F8 PC profile (prof1): 8 samples, 241 instructions
+824FA1F8 off PC profile (verify_natives, 2026-12-02: the stores before a stop differ, one byte 0x3A against the original's 0x3B at 0x8294F667, 3 passes in a row); (prof1): 8 samples, 241 instructions
 824F7560 PC profile (prof1): 8 samples, 131 instructions
 82330558 PC profile (prof1): 8 samples, 134 instructions
 8233F328 PC profile (prof1): 8 samples, 67 instructions

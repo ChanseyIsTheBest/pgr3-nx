@@ -14,3 +14,4 @@
 82233B40 hand-written native in front of its copy (hand.txt)
 8227BE80 hand-written native in front of its copy (hand.txt)
 8227D688 hand-written native in front of its copy (hand.txt)
+8227D090 hand-written native in front of its copy (hand.txt)

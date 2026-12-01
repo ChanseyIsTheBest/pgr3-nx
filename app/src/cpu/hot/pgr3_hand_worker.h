@@ -3,8 +3,9 @@
 // `namespace banjo::hand` at the end of banjo_hand_natives.h; no #include lines.
 //
 // Notes, the profile evidence and the functions NOT written (sub_821B12D0, the LZX decoder of the two XT@82252AB0
-// threads: not a wait loop; sub_8226E568, sub_8227D090, sub_82282810, sub_823BBE18, sub_823BB6E0):
-// docs/pgr3-natives-worker-main.md. hand.txt lines: hand_worker_main.draft.txt.
+// threads: not a wait loop; sub_8226E568, sub_82282810, sub_823BBE18, sub_823BB6E0): docs/pgr3-natives-worker-main.md.
+// hand.txt lines: hand_worker_main.draft.txt. sub_8227D090 (the skin palette) followed in a second step (the end of
+// this file).
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The helpers this batch's two headers share (pgr3_hand_main.h has the same block; whichever is read first defines
@@ -479,3 +480,401 @@ inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
 }
 
 }  // namespace n_8227D688
+
+// ---------------------------------------------------------------------------------------------------------------------
+// sub_8227D090 - the skin palette (XT@822819E8, the animation worker; 221 instructions). r3 = the pose (+0 the
+// skeleton: its bone count n at +0, the inverse-bind records from +1744, 28 bytes a bone; +16 the global records, 28
+// bytes a bone), r4 = the palette (24 bytes a bone). It stores the back chain and r3 / r4 at r1+372 / r1+380 (its
+// caller's frame), calls sub_8227C300 (r4 = n - 1: the hierarchy pass up to bone n - 1, through sub_8227BE80), stores 0
+// at r1+80, then for each bone i < n: G = global record i (lvlx/lvrx: a quaternion, then 12 bytes of translation), B =
+// inverse-bind record i, twelve vmsum4fp128 (simde_mm_dp_ps) of sign-flipped lane blends compose them, the quaternion
+// becomes a 3x4 matrix (vaddfp / vmulfp / vsubfp), its rows are transposed through 19 stvx to r1+96..r1+304 (two read
+// back with lvx128), three vpkd3d128 pack the rows to float16 x 4 and six stvewx store them: 24 bytes at (r4 & ~3) +
+// 24 i. Per bone also: G at r1+240, the palette pointer (r1+380) and the counter (r1+80) stored and reloaded, r31
+// reloaded from r1+372.
+//
+// Console (con4_stereo, race, XT@822819E8): 2.1 % of a core in the report below 20 fps (its own code; its members
+// sub_8227BE80 and sub_8227D688 have natives of their own above).
+// What the native removes: the 19 vector stores to the stack and the four stack round trips of every bone (only the
+// last bone's values survive: each bone writes the same slots before it reads any of them, so they are stored once,
+// with the last bone's values, in the original's order; the two lvx128 reloads take the registers they reload), the
+// float16 pack as scalar code with a float compare and branches per lane (the copy's formula is integer apart from
+// `> 65504.0f`, which on |x|'s bits is `> 0x477FE000` under any flush mode: a NaN, an infinity or a value above 65504
+// either way, a denormal below either way), done as integer NEON on four lanes, the six card-checked stvewx as one
+// 24-byte store a bone (one card range for the call), the flush-mode check of every bone (set once before the first),
+// the two 16-byte lvlx / lvrx / vor loads as one load each (tools/localize_native.py's merged loads: the same bytes).
+// The arithmetic is the copy's statements as they are (simde_mm_dp_ps, the blends, the same operands in the same order;
+// app/generated/hot/n_8227D090.h's loop), so every float is the copy's; the 12-byte lvlx / lvrx / vsldoi loads too.
+// Exactness: every byte the original writes (the back chain, r1+372, r1+380, r1+80, sub_8227C300's as its copy, the
+// palette, and the stack slots r1+96..r1+319 and r1+240 with the last bone's values); registers r1, r3-r10 and v0-v13
+// as the original leaves them (hand.txt exact=; f8-f13 and the rest sub_8227C300's copy leaves itself); the flush mode.
+// The guard does not compare v0-v13 of this hook (sub_8227BE80's native inside sub_8227C300 leaves them as it found
+// them); this native's v0-v13 are the last bone's, as the original's.
+// Declines (nothing written yet): r1 not 16-aligned or near either end of the address space, the pose's +0..+751 or the
+// count word on the stack (r1-1024 .. r1+32: this frame, sub_8227C300's and sub_8227BE80's), n >= 2^24, a record or
+// palette range that wraps 4 GB or crosses the physical view, a record or palette range on that stack area, the
+// global records or the palette over the pose's +0..+19 (the two pointers the loop reads: the declines keep them as
+// read before the call, since sub_8227C300 writes only the global records 0..n-1, the pose's +748 and the stack). The
+// palette may overlap the records: each bone loads before it stores, as the original.
+namespace n_8227D090 {
+
+// The float16 of one lane as the copy's vpkd3d128 statements compute it (`temp.f32 != temp.f32 || temp.f32 > 65504.0f`
+// on |x| is `|x| > 0x477FE000` on the bits; then 0x7FFF, else exponent e and the mantissa's top ten bits m:
+// e > 0x70: ((e - 0x70) << 10) + m, else (0x400 + m) >> (0x71 - e), 0 for a shift past 31; the sign on top).
+[[gnu::always_inline]] inline uint32_t Half(uint32_t x) {
+  const uint32_t a = x & 0x7FFFFFFFu;
+  uint32_t h = 0x7FFFu;
+  if (a <= 0x477FE000u) {
+    const uint32_t e = a >> 23, m = (x & 0x7FE000u) >> 13;
+    h = e > 0x70u ? ((e - 0x70u) << 10) + m : (0x71u - e > 31u ? 0u : (0x400u + m) >> (0x71u - e));
+  }
+  return h | ((x & 0x80000000u) >> 16);
+}
+
+#if defined(__aarch64__)
+// Half on the four lanes (host lane j = Half(lane j)). USHL by e - 0x71 (-0x71..-1 where it is used) shifts right, and
+// to 0 for a count of 32 or more, as the copy's `> 31 ? 0x0`.
+[[gnu::always_inline]] inline uint16x4_t Halves(const PPCVRegister& v) {
+  const uint32x4_t x = vld1q_u32(v.u32);
+  const uint32x4_t a = vandq_u32(x, vdupq_n_u32(0x7FFFFFFFu));
+  const uint32x4_t clamp = vcgtq_u32(a, vdupq_n_u32(0x477FE000u));
+  const uint32x4_t e = vshrq_n_u32(a, 23);
+  const uint32x4_t m = vandq_u32(vshrq_n_u32(x, 13), vdupq_n_u32(0x3FFu));
+  const uint32x4_t norm = vaddq_u32(vshlq_n_u32(vsubq_u32(e, vdupq_n_u32(0x70u)), 10), m);
+  const uint32x4_t den =
+      vshlq_u32(vaddq_u32(m, vdupq_n_u32(0x400u)), vsubq_s32(vreinterpretq_s32_u32(e), vdupq_n_s32(0x71)));
+  uint32x4_t h = vbslq_u32(vcgtq_u32(e, vdupq_n_u32(0x70u)), norm, den);
+  h = vbslq_u32(clamp, vdupq_n_u32(0x7FFFu), h);
+  h = vorrq_u32(h, vandq_u32(vshrq_n_u32(x, 16), vdupq_n_u32(0x8000u)));
+  return vmovn_u32(h);
+}
+// The 8 bytes of the two stvewx of a packed vector: its words (h3 << 16 | h2) then (h1 << 16 | h0), big-endian.
+[[gnu::always_inline]] inline uint8x8_t PackedBytes(uint16x4_t h) { return vrev64_u8(vreinterpret_u8_u16(h)); }
+// Word 1 (h3 << 16 | h2: vspltw 0 of the packed vector) and word 0 (h1 << 16 | h0: vspltw 1).
+[[gnu::always_inline]] inline uint32_t PackedHi(uint16x4_t h) { return vget_lane_u32(vreinterpret_u32_u16(h), 1); }
+[[gnu::always_inline]] inline uint32_t PackedLo(uint16x4_t h) { return vget_lane_u32(vreinterpret_u32_u16(h), 0); }
+#endif
+[[gnu::always_inline]] inline void Splat(PPCVRegister& v, uint32_t w) { v.u32[0] = v.u32[1] = v.u32[2] = v.u32[3] = w; }
+
+// What every bone uses: the two record arrays, the frame (r1 after the stwu) and the three constant vectors of the
+// loop's entry (vspltisw v1,-1; vspltisw v9,0; vslw v5,v1,v1).
+struct Env {
+  uint32_t skel, grec, frame;
+  PPCVRegister v1, v5, v9;
+};
+
+// stvx of a stack slot (16-aligned: the declines), as the copy's `if (s.Note(ea, 16)) store(REX_BSWAP128(v))`.
+template <class S>
+[[gnu::always_inline]] inline bool StV(S& s, uint8_t* base, uint32_t a, const PPCVRegister& v) {
+  if (!s.Note(a, 16)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)REX_RAW_ADDR(a), REX_BSWAP128(simde_mm_load_si128((const simde__m128i*)v.u8)));
+  return true;
+}
+
+// One bone: the copy's loop body (app/generated/hot/n_8227D090.h, loc_8227D0E0 .. the blt), its statements kept where
+// they compute (the ll_ names are the copy's). kLast: the last bone, which also makes the original's stack stores (in
+// its order) and leaves v0-v13 in ctx. d = the bone's 24 palette bytes ((r4 & ~3) + 24 i, already noted by the caller).
+// false: the logged form's run is over.
+template <bool kLast, class S>
+[[gnu::always_inline]] inline bool Bone(PPCContext& __restrict ctx, uint8_t* base, S& s, const Env& e, uint32_t i,
+                                        uint32_t d) {
+  PPCVRegister ll_v1 = e.v1, ll_v5 = e.v5, ll_v9 = e.v9;
+  PPCVRegister ll_v0, ll_v2, ll_v3, ll_v4, ll_v6, ll_v7, ll_v8, ll_v10, ll_v11, ll_v12, ll_v13, v28, v29, v30, v31,
+      vTemp;
+  PPCRegister temp{};
+  (void)ctx;
+  const uint32_t r11 = e.grec + 28u * i;  // mulli r11,r10,28; add r11,r9,r11: G
+  const uint32_t rk = e.skel + 28u * i;   // add r10,r10,r11 (B = rk + 1744)
+  {
+    simde__m128i a = simde_mm_load_si128((simde__m128i*)ll_v1.u8);
+    simde__m128i b = simde_mm_load_si128((simde__m128i*)ll_v1.u8);
+    simde__m128i shift = simde_mm_and_si128(b, simde_mm_set1_epi32(0x1F));
+    simde_mm_store_si128((simde__m128i*)ll_v10.u8, REX_SLLV_31(a, shift));
+  }
+  if constexpr (kLast)
+    if (!pgr3wm::W32(s, base, e.frame + 240u, r11)) [[unlikely]] return false;  // stw r11,240(r1)
+  // lvlx v0,0,r11 / lvrx v12,r11,r7 / vor v0,v0,v12: the 16 bytes at G (the merged load's form).
+  simde_mm_store_si128((simde__m128i*)ll_v0.u8, REX_BSWAP128(simde_mm_loadu_si128((simde__m128i*)REX_RAW_ADDR(r11))));
+  temp.u32 = r11 + 16u + 12u;  // lvrx v13,r9,r6
+  simde_mm_store_si128((simde__m128i*)ll_v13.u8, temp.u32 & 0xF ? REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(temp.u32 & ~0xF)), &VectorMaskR[(temp.u32 & 0xF) * 16]) : simde_mm_setzero_si128());
+  simde_mm_store_si128((simde__m128i*)ll_v13.u8, simde_mm_alignr_epi8(simde_mm_load_si128((simde__m128i*)ll_v13.u8), simde_mm_load_si128((simde__m128i*)ll_v13.u8), 12));
+  temp.u32 = r11 + 16u;  // lvlx v8,0,r9
+  simde_mm_store_si128((simde__m128i*)ll_v8.u8, REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(temp.u32 & ~0xF)), &VectorMaskL[(temp.u32 & 0xF) * 16]));
+  simde_mm_store_si128((simde__m128i*)ll_v4.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v0.u32), 0x4E));
+  simde_mm_store_si128((simde__m128i*)v31.u8, simde_mm_or_si128(simde_mm_load_si128((simde__m128i*)ll_v8.u8), simde_mm_load_si128((simde__m128i*)ll_v13.u8)));
+  // lvlx v12,0,r11 / lvrx v7,r11,r8 / vor v12,v12,v7: the 16 bytes at B = rk + 1744.
+  simde_mm_store_si128((simde__m128i*)ll_v12.u8, REX_BSWAP128(simde_mm_loadu_si128((simde__m128i*)REX_RAW_ADDR(rk + 1744u))));
+  simde_mm_store_si128((simde__m128i*)ll_v3.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v0.u32), 0xB1));
+  simde_mm_store_si128((simde__m128i*)ll_v2.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v0.u32), 0x1B));
+  temp.u32 = rk + 1760u + 12u;  // lvrx v11,r10,r5
+  simde_mm_store_si128((simde__m128i*)ll_v11.u8, temp.u32 & 0xF ? REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(temp.u32 & ~0xF)), &VectorMaskR[(temp.u32 & 0xF) * 16]) : simde_mm_setzero_si128());
+  simde_mm_store_si128((simde__m128i*)ll_v11.u8, simde_mm_alignr_epi8(simde_mm_load_si128((simde__m128i*)ll_v11.u8), simde_mm_load_si128((simde__m128i*)ll_v11.u8), 12));
+  temp.u32 = rk + 1760u;  // lvlx v6,0,r10
+  simde_mm_store_si128((simde__m128i*)ll_v6.u8, REX_SHUFFLE_TABLE(simde_mm_load_si128((simde__m128i*)REX_RAW_ADDR(temp.u32 & ~0xF)), &VectorMaskL[(temp.u32 & 0xF) * 16]));
+  simde_mm_store_si128((simde__m128i*)ll_v13.u8, simde_mm_xor_si128(simde_mm_load_si128((simde__m128i*)ll_v12.u8), simde_mm_load_si128((simde__m128i*)ll_v10.u8)));
+  simde_mm_store_si128((simde__m128i*)ll_v6.u8, simde_mm_or_si128(simde_mm_load_si128((simde__m128i*)ll_v6.u8), simde_mm_load_si128((simde__m128i*)ll_v11.u8)));
+  simde_mm_store_si128((simde__m128i*)ll_v11.u8, simde_mm_xor_si128(simde_mm_load_si128((simde__m128i*)ll_v0.u8), simde_mm_load_si128((simde__m128i*)ll_v5.u8)));
+  simde_mm_store_si128((simde__m128i*)ll_v10.u8, simde_mm_load_si128((simde__m128i*)ll_v13.u8));
+  simde_mm_store_si128((simde__m128i*)ll_v8.u8, simde_mm_load_si128((simde__m128i*)ll_v13.u8));
+  simde_mm_store_si128((simde__m128i*)ll_v7.u8, simde_mm_load_si128((simde__m128i*)ll_v13.u8));
+  simde_mm_store_ps(ll_v13.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v13.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v12.f32), 228), 11));
+  simde_mm_store_ps(ll_v10.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v10.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v12.f32), 228), 1));
+  simde_mm_store_ps(ll_v8.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v8.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v12.f32), 228), 13));
+  simde_mm_store_ps(ll_v7.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v7.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v12.f32), 228), 7));
+  simde_mm_store_ps(ll_v11.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v11.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v0.f32), 228), 1));
+  // (ctx.fpscr.enableFlushMode(): the caller's, once before the first bone)
+  simde_mm_store_ps(ll_v12.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v10.f32), simde_mm_load_ps(ll_v0.f32), 0xFF));
+  simde_mm_store_ps(ll_v10.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v8.f32), simde_mm_load_ps(ll_v4.f32), 0xFF));
+  simde_mm_store_ps(ll_v8.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v7.f32), simde_mm_load_ps(ll_v3.f32), 0xFF));
+  simde_mm_store_ps(ll_v7.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v13.f32), simde_mm_load_ps(ll_v2.f32), 0xFF));
+  simde_mm_store_si128((simde__m128i*)ll_v13.u8, simde_mm_load_si128((simde__m128i*)ll_v9.u8));
+  simde_mm_store_ps(ll_v13.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v13.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v6.f32), 228), 14));
+  simde_mm_store_si128((simde__m128i*)v30.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v13.u32), 0x4E));
+  simde_mm_store_si128((simde__m128i*)v29.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v13.u32), 0xB1));
+  simde_mm_store_si128((simde__m128i*)v28.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v13.u32), 0x1B));
+  simde_mm_store_si128((simde__m128i*)ll_v10.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v12.u32), simde_mm_load_si128((simde__m128i*)ll_v10.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v12.u8, simde_mm_xor_si128(simde_mm_load_si128((simde__m128i*)ll_v11.u8), simde_mm_load_si128((simde__m128i*)ll_v5.u8)));
+  simde_mm_store_si128((simde__m128i*)ll_v8.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v8.u32), simde_mm_load_si128((simde__m128i*)ll_v7.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v7.u8, simde_mm_load_si128((simde__m128i*)ll_v12.u8));
+  simde_mm_store_si128((simde__m128i*)ll_v6.u8, simde_mm_load_si128((simde__m128i*)ll_v12.u8));
+  simde_mm_store_si128((simde__m128i*)ll_v10.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v10.u32), simde_mm_load_si128((simde__m128i*)ll_v8.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v8.u8, simde_mm_load_si128((simde__m128i*)ll_v12.u8));
+  simde_mm_store_ps(ll_v12.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v12.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v11.f32), 228), 11));
+  simde_mm_store_ps(ll_v7.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v7.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v11.f32), 228), 13));
+  simde_mm_store_ps(ll_v6.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v6.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v11.f32), 228), 7));
+  simde_mm_store_ps(ll_v8.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v8.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v11.f32), 228), 1));
+  simde_mm_store_ps(ll_v12.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v12.f32), simde_mm_load_ps(v28.f32), 0xFF));
+  simde_mm_store_ps(ll_v11.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v7.f32), simde_mm_load_ps(v30.f32), 0xFF));
+  simde_mm_store_ps(ll_v13.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v8.f32), simde_mm_load_ps(ll_v13.f32), 0xFF));
+  simde_mm_store_ps(ll_v8.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v6.f32), simde_mm_load_ps(v29.f32), 0xFF));
+  simde_mm_store_si128((simde__m128i*)ll_v13.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v13.u32), simde_mm_load_si128((simde__m128i*)ll_v11.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v12.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v8.u32), simde_mm_load_si128((simde__m128i*)ll_v12.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v12.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v13.u32), simde_mm_load_si128((simde__m128i*)ll_v12.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v13.u8, simde_mm_xor_si128(simde_mm_load_si128((simde__m128i*)ll_v12.u8), simde_mm_load_si128((simde__m128i*)ll_v5.u8)));
+  simde_mm_store_si128((simde__m128i*)ll_v11.u8, simde_mm_load_si128((simde__m128i*)ll_v13.u8));
+  simde_mm_store_si128((simde__m128i*)ll_v8.u8, simde_mm_load_si128((simde__m128i*)ll_v13.u8));
+  simde_mm_store_si128((simde__m128i*)ll_v7.u8, simde_mm_load_si128((simde__m128i*)ll_v13.u8));
+  simde_mm_store_ps(ll_v13.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v13.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v12.f32), 228), 11));
+  simde_mm_store_ps(ll_v11.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v11.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v12.f32), 228), 1));
+  simde_mm_store_ps(ll_v8.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v8.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v12.f32), 228), 13));
+  simde_mm_store_ps(ll_v7.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v7.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v12.f32), 228), 7));
+  simde_mm_store_ps(ll_v13.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v13.f32), simde_mm_load_ps(ll_v2.f32), 0xFF));
+  simde_mm_store_ps(ll_v0.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v11.f32), simde_mm_load_ps(ll_v0.f32), 0xFF));
+  simde_mm_store_ps(ll_v12.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v8.f32), simde_mm_load_ps(ll_v4.f32), 0xFF));
+  simde_mm_store_ps(ll_v11.f32, simde_mm_dp_ps(simde_mm_load_ps(ll_v7.f32), simde_mm_load_ps(ll_v3.f32), 0xFF));
+  simde_mm_store_si128((simde__m128i*)ll_v0.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v0.u32), simde_mm_load_si128((simde__m128i*)ll_v12.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v13.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v11.u32), simde_mm_load_si128((simde__m128i*)ll_v13.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v11.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v10.u32), 0xF8));
+  simde_mm_store_si128((simde__m128i*)ll_v8.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v10.u32), 0x0));
+  simde_mm_store_si128((simde__m128i*)ll_v12.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v0.u32), simde_mm_load_si128((simde__m128i*)ll_v13.u32)));
+  simde_mm_store_ps(ll_v0.f32, simde_mm_add_ps(simde_mm_load_ps(ll_v10.f32), simde_mm_load_ps(ll_v10.f32)));
+  REX_VUPKD3D_SHORT2(vTemp, temp, ll_v9);
+  ll_v13 = vTemp;
+  simde_mm_store_ps(ll_v7.f32, simde_mm_add_ps(simde_mm_load_ps(ll_v12.f32), simde_mm_load_ps(v31.f32)));
+  simde_mm_store_si128((simde__m128i*)ll_v4.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v13.u32), 0x1));
+  simde_mm_store_ps(ll_v12.f32, simde_mm_mul_ps(simde_mm_load_ps(ll_v10.f32), simde_mm_load_ps(ll_v0.f32)));
+  simde_mm_store_si128((simde__m128i*)ll_v10.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v0.u32), 0x64));
+  simde_mm_store_si128((simde__m128i*)ll_v6.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v0.u32), 0x9C));
+  simde_mm_store_ps(ll_v0.f32, simde_mm_mul_ps(simde_mm_load_ps(ll_v11.f32), simde_mm_load_ps(ll_v10.f32)));
+  simde_mm_store_ps(ll_v11.f32, simde_mm_mul_ps(simde_mm_load_ps(ll_v8.f32), simde_mm_load_ps(ll_v6.f32)));
+  simde_mm_store_si128((simde__m128i*)ll_v10.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v12.u32), 0xBF));
+  simde_mm_store_si128((simde__m128i*)ll_v8.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v12.u32), 0x5B));
+  simde_mm_store_ps(ll_v12.f32, simde_mm_sub_ps(simde_mm_load_ps(ll_v4.f32), simde_mm_load_ps(ll_v10.f32)));
+  simde_mm_store_ps(ll_v10.f32, simde_mm_add_ps(simde_mm_load_ps(ll_v0.f32), simde_mm_load_ps(ll_v11.f32)));
+  simde_mm_store_ps(ll_v11.f32, simde_mm_sub_ps(simde_mm_load_ps(ll_v0.f32), simde_mm_load_ps(ll_v11.f32)));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 96u, ll_v12)) [[unlikely]] return false;
+  simde_mm_store_ps(ll_v0.f32, simde_mm_sub_ps(simde_mm_load_ps(ll_v12.f32), simde_mm_load_ps(ll_v8.f32)));
+  simde_mm_store_si128((simde__m128i*)ll_v12.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v10.u32), 0xBD));
+  simde_mm_store_si128((simde__m128i*)ll_v10.u8, simde_mm_alignr_epi8(simde_mm_load_si128((simde__m128i*)ll_v11.u8), simde_mm_load_si128((simde__m128i*)ll_v10.u8), 8));
+  simde_mm_store_ps(ll_v12.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v12.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v11.f32), 57), 6));
+  simde_mm_store_si128((simde__m128i*)ll_v11.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v10.u32), 0x77));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 128u, ll_v10)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)ll_v4.u8, simde_mm_load_si128((simde__m128i*)ll_v11.u8));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 96u, ll_v0)) [[unlikely]] return false;
+  simde_mm_store_ps(ll_v0.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v0.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v13.f32), 57), 1));
+  simde_mm_store_si128((simde__m128i*)ll_v13.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v13.u32), 0x54));
+  simde_mm_store_si128((simde__m128i*)ll_v8.u32, simde_mm_shuffle_epi32(simde_mm_load_si128((simde__m128i*)ll_v0.u32), 0xF8));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 96u, ll_v0)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)ll_v6.u8, simde_mm_load_si128((simde__m128i*)ll_v0.u8));
+  simde_mm_store_si128((simde__m128i*)ll_v3.u8, simde_mm_load_si128((simde__m128i*)ll_v13.u8));
+  simde_mm_store_ps(ll_v4.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v4.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v0.f32), 228), 3));
+  simde_mm_store_si128((simde__m128i*)ll_v10.u32, simde_mm_unpacklo_epi32(simde_mm_load_si128((simde__m128i*)ll_v8.u32), simde_mm_load_si128((simde__m128i*)ll_v12.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v0.u8, simde_mm_load_si128((simde__m128i*)ll_v9.u8));
+  simde_mm_store_ps(ll_v6.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v6.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v12.f32), 57), 6));
+  simde_mm_store_ps(ll_v3.f32, simde_mm_blend_ps(simde_mm_load_ps(ll_v3.f32), simde_mm_permute_ps(simde_mm_load_ps(ll_v7.f32), 228), 14));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 112u, ll_v8)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)ll_v8.u8, simde_mm_load_si128((simde__m128i*)ll_v6.u8));
+  simde_mm_store_si128((simde__m128i*)ll_v7.u8, simde_mm_load_si128((simde__m128i*)ll_v3.u8));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 128u, ll_v11)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)ll_v11.u8, simde_mm_load_si128((simde__m128i*)ll_v4.u8));
+  simde_mm_store_si128((simde__m128i*)ll_v12.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v7.u32), simde_mm_load_si128((simde__m128i*)ll_v10.u32)));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 144u, ll_v13)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)ll_v13.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v11.u32), simde_mm_load_si128((simde__m128i*)ll_v8.u32)));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 128u, ll_v11)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)ll_v2.u32, simde_mm_unpacklo_epi32(simde_mm_load_si128((simde__m128i*)ll_v12.u32), simde_mm_load_si128((simde__m128i*)ll_v13.u32)));
+  simde_mm_store_si128((simde__m128i*)ll_v11.u32, simde_mm_unpacklo_epi32(simde_mm_load_si128((simde__m128i*)ll_v11.u32), simde_mm_load_si128((simde__m128i*)ll_v8.u32)));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 256u, ll_v13) || !StV(s, base, e.frame + 112u, ll_v10)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)ll_v10.u32, simde_mm_unpacklo_epi32(simde_mm_load_si128((simde__m128i*)ll_v7.u32), simde_mm_load_si128((simde__m128i*)ll_v10.u32)));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 272u, ll_v12)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)v31.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v10.u32), simde_mm_load_si128((simde__m128i*)ll_v11.u32)));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 192u, ll_v2)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)v30.u32, simde_mm_unpacklo_epi32(simde_mm_load_si128((simde__m128i*)ll_v10.u32), simde_mm_load_si128((simde__m128i*)ll_v11.u32)));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 96u, ll_v8)) [[unlikely]] return false;
+  simde_mm_store_si128((simde__m128i*)ll_v8.u32, simde_mm_unpackhi_epi32(simde_mm_load_si128((simde__m128i*)ll_v12.u32), simde_mm_load_si128((simde__m128i*)ll_v13.u32)));
+  if constexpr (kLast)
+    if (!StV(s, base, e.frame + 288u, ll_v11) || !StV(s, base, e.frame + 208u, v31) ||
+        !StV(s, base, e.frame + 144u, ll_v7) || !StV(s, base, e.frame + 304u, ll_v10) ||
+        !StV(s, base, e.frame + 224u, v30) || !StV(s, base, e.frame + 176u, ll_v8))
+        [[unlikely]]
+      return false;
+  // The three vpkd3d128 (of v8, of v2 as lvx128 v28 reloads it from r1+192, of v31 as v27 from r1+208) and the six
+  // stvewx: 24 bytes at d. vpkd3d128 writes halfwords 0..3 of a zeroed register (vor vX,v9,v9), so its words are
+  // (h3 << 16 | h2) and (h1 << 16 | h0); vspltw 0 / 1 splat them for the stvewx.
+#if defined(__aarch64__)
+  const uint16x4_t h8 = Halves(ll_v8), h2 = Halves(ll_v2), h31 = Halves(v31);
+  uint8_t* const o = ::banjo::hot::Raw(base, d);
+  vst1q_u8(o, vcombine_u8(PackedBytes(h8), PackedBytes(h2)));
+  vst1_u8(o + 16, PackedBytes(h31));
+  if constexpr (kLast) {
+    Splat(ll_v12, PackedHi(h2));   // vspltw v12,v13,0 (of v28's pack)
+    Splat(ll_v13, PackedHi(h31));  // vspltw v13,v0,0 (of v27's pack)
+    Splat(ll_v0, PackedLo(h31));   // vspltw v0,v0,1
+  }
+#else
+  const uint32_t w[6] = {(Half(ll_v8.u32[3]) << 16) | Half(ll_v8.u32[2]), (Half(ll_v8.u32[1]) << 16) | Half(ll_v8.u32[0]),
+                         (Half(ll_v2.u32[3]) << 16) | Half(ll_v2.u32[2]), (Half(ll_v2.u32[1]) << 16) | Half(ll_v2.u32[0]),
+                         (Half(v31.u32[3]) << 16) | Half(v31.u32[2]), (Half(v31.u32[1]) << 16) | Half(v31.u32[0])};
+  uint8_t* const o = ::banjo::hot::Raw(base, d);
+  for (int k = 0; k < 6; ++k) {
+    const uint32_t b = __builtin_bswap32(w[k]);
+    std::memcpy(o + 4 * k, &b, 4);
+  }
+  if constexpr (kLast) {
+    Splat(ll_v12, w[2]);
+    Splat(ll_v13, w[4]);
+    Splat(ll_v0, w[5]);
+  }
+#endif
+  if constexpr (kLast) {
+    ctx.v0 = ll_v0;
+    ctx.v1 = ll_v1;
+    ctx.v2 = ll_v2;
+    ctx.v3 = ll_v3;
+    ctx.v4 = ll_v4;
+    ctx.v5 = ll_v5;
+    ctx.v6 = ll_v6;
+    ctx.v7 = ll_v7;
+    ctx.v8 = ll_v8;
+    ctx.v9 = ll_v9;
+    ctx.v10 = ll_v10;
+    ctx.v11 = ll_v11;
+    ctx.v12 = ll_v12;
+    ctx.v13 = ll_v13;
+  }
+  return true;
+}
+
+template <class C, class S>
+inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
+  if (!On(kN8227D090)) [[unlikely]] return false;
+  using pgr3::LdW;
+  using pgr3wm::Overlap;
+  const uint32_t sp0 = ctx.r1.u32, frame = sp0 - 352u;
+  const uint32_t pose = ctx.r3.u32, out0 = ctx.r4.u32;
+
+  // Declines, before anything is written. stk: every stack byte this call and its callees write or this call reads
+  // (r1-1024 .. r1+32: the frame, r1+372 / r1+380, sub_8227C300's frame and sub_8227BE80's red zone below it).
+  if ((sp0 & 0xFu) != 0 || sp0 < 0x2000u || sp0 > 0xFFFFF000u) [[unlikely]] return false;
+  const uint64_t stk = uint64_t(sp0) - 1024u, stkn = 1056;
+  if (Overlap(pose, 752, stk, stkn)) [[unlikely]] return false;  // +0 / +16 read after stores, +748 written
+  const uint32_t skel = LdW(base, pose);                          // lwz r11,0(r31)
+  if (Overlap(skel, 4, stk, stkn)) [[unlikely]] return false;     // the count word is read after three stores
+  const uint32_t n = LdW(base, skel);                             // lwz r29,0(r11)
+  const uint32_t grec = LdW(base, pose + 16u);                    // lwz r9,16(r31) of every bone
+  const bool loop = int32_t(n) > 0;
+  const uint32_t dst = out0 & ~3u;  // the stvewx addresses of bone i: (r4 + 24 i) & ~3 = (r4 & ~3) + 24 i
+  if (loop) {
+    if (n >= (1u << 24)) [[unlikely]] return false;
+    const uint64_t rb = 28ull * n, ob = 24ull * n, b0 = uint64_t(skel) + 1744u;
+    if (uint64_t(grec) + rb > 0x100000000ull || b0 + rb > 0x100000000ull || uint64_t(dst) + ob > 0x100000000ull)
+        [[unlikely]]
+      return false;
+    if (!detail::Straight(grec, uint32_t(rb)) || !detail::Straight(uint32_t(b0), uint32_t(rb)) ||
+        !detail::Straight(dst, uint32_t(ob)))
+        [[unlikely]]
+      return false;
+    if (Overlap(grec, rb, stk, stkn) || Overlap(b0, rb, stk, stkn) || Overlap(dst, ob, stk, stkn) ||
+        Overlap(grec, rb, pose, 20) || Overlap(dst, ob, pose, 20))
+        [[unlikely]]
+      return false;
+  }
+  s.Hand(kN8227D090, loop ? n : 0u);
+
+  // stwu r1,-352(r1); stw r31,372(r1); stw r30,380(r1); addi r4,r29,-1; bl sub_8227C300.
+  bool chained = true;
+  REX_CHAIN_STORE(chained = pgr3wm::W32(s, base, frame, sp0));
+  if (!chained) [[unlikely]] return true;
+  ctx.r1.u32 = frame;
+  if (!pgr3wm::W32(s, base, frame + 372u, pose) || !pgr3wm::W32(s, base, frame + 380u, out0)) [[unlikely]]
+    return true;
+  ctx.r4.s64 = int64_t(uint64_t(n)) + -1;
+  C::sub_8227C300(ctx, base, s);
+  if (s.Stopped()) return true;
+  // sub_8227C300 restores r1 (its stwu / addi pair); the original's r1-relative registers are 64-bit adds to it.
+  const uint64_t r1f = ctx.r1.u64;
+  ctx.r10.s64 = 0;  // li r10,0; stw r10,80(r1)
+  if (!pgr3wm::W32(s, base, frame + 80u, 0)) [[unlikely]] return true;
+  if (!loop) {
+    ctx.r1.u64 = r1f + 352u;
+    return true;
+  }
+
+  Env e;
+  e.skel = skel;  // the pose's +0 and +16 as read before the call: sub_8227C300 does not write them (the declines)
+  e.grec = grec;
+  e.frame = frame;
+  simde_mm_store_si128((simde__m128i*)e.v1.u32, simde_mm_set1_epi32(int(0xFFFFFFFF)));
+  simde_mm_store_si128((simde__m128i*)e.v9.u32, simde_mm_set1_epi32(int(0x0)));
+  {
+    simde__m128i a = simde_mm_load_si128((simde__m128i*)e.v1.u8);
+    simde__m128i b = simde_mm_load_si128((simde__m128i*)e.v1.u8);
+    simde__m128i shift = simde_mm_and_si128(b, simde_mm_set1_epi32(0x1F));
+    simde_mm_store_si128((simde__m128i*)e.v5.u8, REX_SLLV_31(a, shift));
+  }
+  ctx.fpscr.enableFlushMode();  // the original's, before the first vmsum4fp128 of every bone (nothing turns it off)
+  const uint32_t bytes = 24u * n;
+  if (!s.Note(dst, bytes)) [[unlikely]] return true;
+  const uint32_t last = n - 1u;
+  for (uint32_t i = 0; i < last; ++i) Bone<false>(ctx, base, s, e, i, dst + 24u * i);
+  if (!Bone<true>(ctx, base, s, e, last, dst + 24u * last)) [[unlikely]] return true;
+  ::banjo::hot::Card(base, dst, bytes);
+
+  // The loop's end: stw r30,380(r1) (r4 + 24 n), stw r10,80(r1) (n); the registers as the last bone leaves them.
+  const uint32_t outLast = out0 + 24u * last;  // lwz r3,380(r1) of the last bone
+  if (!pgr3wm::W32(s, base, frame + 380u, outLast + 24u) || !pgr3wm::W32(s, base, frame + 80u, n)) [[unlikely]]
+    return true;
+  ctx.r3.u64 = outLast;
+  ctx.r4.u64 = r1f + 176u;
+  ctx.r5.u64 = last;  // lwz r5,80(r1)
+  ctx.r6.u64 = r1f + 208u;
+  ctx.r7.u64 = r1f + 192u;
+  ctx.r8.u64 = 4;
+  ctx.r9.u64 = 4;
+  ctx.r10.u64 = uint64_t(last) + 1u;
+  ctx.r1.u64 = r1f + 352u;
+  return true;
+}
+
+}  // namespace n_8227D090
