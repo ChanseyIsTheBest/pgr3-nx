@@ -359,7 +359,10 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
 
   // Translate the launch path to a full path.
   if (raw_name_ptr) {
-    auto path = raw_name_ptr.value();
+    // pgr3-nx (2026-12-01): a std::string, not the string_view value() gives: the join below returns a temporary
+    // std::string, and a string_view assigned from it pointed into freed memory when launch_path was copied from it
+    // (a title launched by bare name; clang: -Wdangling-assignment-gsl).
+    std::string path(raw_name_ptr.value());
     if (path.empty()) {
       loader_data.launch_path = "game:\\default.xex";
     } else {
