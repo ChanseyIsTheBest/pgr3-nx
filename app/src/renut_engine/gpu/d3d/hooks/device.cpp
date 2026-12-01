@@ -723,15 +723,22 @@ u32 Pgr3QueryGetData_hook(u32 query, u32 data, u32 size, u32 /*flags*/) {
     const u8 *q = GuestPtr<u8>(query);
     if (q && *reinterpret_cast<const be_u32 *>(q + 4) == 9u) {
       u32 samples = 0;
-      const bool in = native::OcclusionLatest(query, samples);
-      if (out) {
-        *reinterpret_cast<be_u32 *>(out) = in ? samples : 1u;
-        if (size >= 16) {
-          std::memset(out + 4, 0, 8);
-          *reinterpret_cast<be_u32 *>(out + 12) = in ? 0u : 1u;
+      const int answer = native::OcclusionLatest(query, samples);
+      // pgr3-nx (2026-12-01, Ryujinx ryuglare4): a query never issued answers S_OK with no counts, as the console's
+      // GetData does (it sums blocks holding nothing): the glare issues a query only after a GetData said S_OK, and
+      // S_FALSE there had stopped them all. Pending: S_FALSE {1, 0, 0, 1}, D3D's not-ready answer. Stale: as below.
+      if (answer == native::kOcclusionIn || answer == native::kOcclusionNever ||
+          answer == native::kOcclusionPending) {
+        const bool pending = answer == native::kOcclusionPending;
+        if (out) {
+          *reinterpret_cast<be_u32 *>(out) = answer == native::kOcclusionIn ? samples : pending ? 1u : 0u;
+          if (size >= 16) {
+            std::memset(out + 4, 0, 8);
+            *reinterpret_cast<be_u32 *>(out + 12) = pending ? 1u : 0u;
+          }
         }
+        return pending ? 1u : 0u;  // S_FALSE, S_OK
       }
-      return in ? 0u : 1u;  // S_OK, S_FALSE
     }
   }
   if (out) {

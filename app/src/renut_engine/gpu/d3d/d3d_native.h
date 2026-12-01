@@ -562,9 +562,15 @@ u32 QueryBlockPhysical(u32 pointer);
 bool AnswerOcclusionQuery(u32 query);
 // Port 395 (Gears-NX, renut_occlusion_real): a port's D3DQuery_Issue hook (d3d/hooks/state.cpp RENUT_D3DQUERY_ISSUE_HOOK).
 void NoteOcclusionIssue(u32 query, u32 flags);
-// pgr3-nx (2026-12-01): the newest of a query's pairs the GPU has written, in guest samples; false when none is in
-// yet or real queries are off (d3d/hooks/state.cpp).
-bool OcclusionLatest(u32 query, u32 &samples);
+// pgr3-nx (2026-12-01): the newest of a query's pairs the GPU has written, in guest samples (d3d/hooks/state.cpp).
+enum OcclusionAnswer : int {
+  kOcclusionOff = -3,      // real queries off: answer as before
+  kOcclusionStale = -2,    // issued, nothing in for a second: answer as without real queries
+  kOcclusionNever = -1,    // never issued: S_OK with no counts, as the console's D3D
+  kOcclusionPending = 0,   // issued, not in yet: S_FALSE
+  kOcclusionIn = 1,        // 'samples' holds the GPU's count
+};
+int OcclusionLatest(u32 query, u32 &samples);
 bool RealOcclusionOn();
 
 }  // namespace renut::gpu::native
