@@ -408,3 +408,24 @@ Switch build's uam is the fixed source); the glare's queries: 1,600 answers with
 samples (the sun hidden), 395 not in yet. The DKSH cache rebuilt from nothing with the fixed uam (v5, 1,236 variants),
 then the race's run-time variants added (v6: 1,713 variants, 22.6 MB, 0 failed); package
 builds/2026-12-01_1638_pgr3_switch_0.2.1 (the NRO, the cache, frame_cap "Game").
+
+## The first console run (2026-12-01, the user's; logs fetched over sys-ftpd: out/console_runs/con1)
+
+The user ran package 0.2.1 from the SD card (copied and hash-checked at the user's word, 21:16-21:25) and reported
+1 fps in the garage; the logs came over the console's FTP (`tools/switch_remote.py`, anonymous, this port's folder
+only). The console ran at CPU 2397 MHz, GPU 1228.8 MHz.
+
+- The logos, the intro and the 2D front end: 30 fps held (the game's own interval), GPU 0.8-2.2 ms a frame, the 1 %
+  low 29.3 fps. Shader compiles: 4 run-time variants, all while pipelines were prebuilt (no draw waited).
+- The 3D garage (from 21:59:41): **0.33-0.40 fps, the GPU 1.8-3.0 s a frame** for 400-500 draws, the render thread
+  7-15 ms. `renut_gpu_profile` (10 s, by pixel shader), one 2,565 ms frame: `PS 529F1AF6DF7EF7AE` 1,435.5 ms
+  (88 draws, 16 ms each), `PS 484F06FA13023A8A` 794.1 ms blended (52 draws) + 269.2 ms (65), everything else 66 ms.
+- Both are XenosRecomp state machines (`while (true) switch (pc)`), which keeps every Xenos register live through the
+  loop. Their DKSH (the PC tool's build): `529F1AF6` 145 KB of code, **255 registers and 25,088 bytes of spill
+  (scratch) a warp**; `484F06FA` (one of the 34 rewritten without fall-through) 63 registers and 8,192 bytes of spill.
+  Of the 313 shaders 62 spill and 29 sit at 255 registers (a vertex shader 119 KB a warp). No indexed register array
+  in either: the scratch is spilling. On the PC and in Ryujinx the host GPU absorbed it.
+- `529F1AF6` has no jumps back (acyclic): the base's port 475 (e471b444, XenosRecomp: acyclic shaders as straight-line
+  code instead of the state machine; its note counts 83 such PGR3 shaders, code 0.13x) is the fix for it and its kind,
+  and its XenosRecomp hunk applies to this port as it is. `484F06FA` has real loops (jumps back 30->17, 32->17, 34->13,
+  38->8, 40->4), which port 475 leaves as a state machine: those need structured loops or less pressure (to look at).
