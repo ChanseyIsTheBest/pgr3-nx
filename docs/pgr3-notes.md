@@ -655,3 +655,30 @@ variant log). The SD card's previous cache and package are kept in out/sd_pull/.
 
 **Tried and not kept:** uam's dmc flags (shared scoreboard barrier 1048576, uniform phi 4194304; cache
 deko3d_shaders_f5244351.bin): the London grid's GPU 27.03 ms against 26.03 with the default flags 1471.
+
+**The bound fetches' byte order and index (commit 27fd1f28, exact).** The bound-fetch vertex shaders
+(vs_CAFD4C8595F5CD6B, vs_D0E0CD0495F77299 under ps_385C40D2E7A78580, vs_4100C208869D1B3D) computed all four byte swaps
+and a pick for every word they loaded, because the order lived only in the fetch slot. DescribeBoundFetches now also
+puts the order (bits 22-23, bit 24 set) and the fetch index (bits 25-29, bit 30 set) in the type word, which the
+pipelines already get as constants (920-923, 980-984); shader_common.h's vfetchBound takes them from there when the bits
+are set. CheckBoundFetchEndians clears the order bits where the slot the copy wrote says otherwise. Tokyo start grid:
+GPU 26.15 -> 25.77 ms (ps_385C40's pass 3.73 -> 3.33 ms). `pgr3_bound_fetch_endian = false`: as before.
+
+**The reflection cube's faces drawn, not copied (commit ef809a81, exact).** A one-frame capture of the London grid
+(`deadpool_frame_diag_at_s`, logs/frame_diag_*.log; con40) showed 20 full GPU waits a frame, 18 of them around the
+reflection cube: the game draws six 256x256 RGBA16F faces into one target, each resolved into its face of the cube and
+cleared (resolve flags 0x300), and the resolve into a face other than a 2D texture's went to the copy engine (a full
+wait before, one after for its texture cache, one before the clear). `pgr3_resolve_layer_draw` draws it with the 2D
+resolves' exact copy shader through a framebuffer over the one layer. Full waits 20 -> 2, copy-engine copies 6 -> 0;
+in-run A/B 401 on the London grid (con42): GPU **25.44 against 25.84 ms a frame**, every pair; the render thread and fps
+unchanged (the render thread is the limit there: 34 ms a frame); the garage's reflections as before (con43).
+
+**What is left on the GPU (London grid capture, 25.8 ms).** The world shader 5.3 ms (943 draws; its vertex shader
+vs_7BDFF0AF34C9EEA3 is two uniform branches on game constants, real work), the reflection faces 3.6 ms (about 400,000
+indices for six 256x256 faces: bound by triangles, not pixels), SMAA 2.5 ms (the user's choice; already masked to its
+edge pixels), resolves 2.2 ms (the 1024x600 colour ones are mostly handed over; the scene depth's resolve is drawn with
+its words because a shader reads them), the 1/3-size blur ps_5896106FC05BD4FA 0.85 ms (13 taps of the 1024x600 RGBA16F
+scene a pixel: texture-bound), the post shader ps_8E42C2E76F489581 1.8-2.0 ms (ten predicated taps, 50 registers; uam's
+only cap is 32, which would spill heavily). No run-time shader compile in these runs. Tokyo, driving with all of the
+above (con44, 2.5 minutes of wander): 27-30 fps (mostly 29), the GPU 19-20 ms a frame on the 10 s line (12.7 ms of work
+in its profile), the render thread 21-31 ms: the render thread decides the frame rate, not the GPU.
