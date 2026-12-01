@@ -20267,11 +20267,15 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
   return true;
 }
 
+static bool ResolveCopyFormatExact(plume::RenderFormat format);
 bool ResolveCopyPossible(const HostSurface *surface, const HostTexture *dest) {
   if (!State().resolve_copy_ps || !dest->texture || !dest->render_target || dest->host_format != surface->format ||
       dest->dimension != TextureDimension::Tex2D || dest->stacked)
     return false;
-  switch (surface->format) {  // formats a texel load gives back exactly when written as a colour
+  return ResolveCopyFormatExact(surface->format);
+}
+static bool ResolveCopyFormatExact(plume::RenderFormat format) {
+  switch (format) {  // formats a texel load gives back exactly when written as a colour
   case plume::RenderFormat::R8G8B8A8_UNORM:
   case plume::RenderFormat::B8G8R8A8_UNORM:
   case plume::RenderFormat::R16G16B16A16_UNORM:
@@ -20366,8 +20370,11 @@ bool DrawSampleGridResolveLocked(HostSurface *grid, HostTexture *dest, const plu
 // when not converting).
 // renut-ultimate (2026-11-13, sasrt-nx's sasrt_gpu_diag_resolve_split): 'split_surface', DrawResolveCopy's source with
 // the split diagnostic on (its parts 1 and 2 are marked here, part 0 there); null for none (the staging sources).
+// pgr3-nx (2026-12-02, pgr3_resolve_layer_draw): 'layer_framebuffer', a framebuffer over one layer of dest (a cube face)
+// to draw into instead of dest->copy_framebuffer; null for dest's own.
 bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
-                            uint32_t host_y, float color_scale, const HostSurface *split_surface = nullptr) {
+                            uint32_t host_y, float color_scale, const HostSurface *split_surface = nullptr,
+                            plume::RenderFramebuffer *layer_framebuffer = nullptr) {
   auto &s = State();
   if (source_slot == kInvalidDescriptor || !s.resolve_copy_ps || !dest->texture || !dest->render_target)
     return false;
@@ -20388,7 +20395,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
       return false;
     pipeline->setName("renut resolve copy");
   }
-  if (!dest->copy_framebuffer) {
+  if (!layer_framebuffer && !dest->copy_framebuffer) {
     const plume::RenderTexture *targets[] = {dest->texture.get()};
     dest->copy_framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(targets, 1));
     if (!dest->copy_framebuffer)
@@ -20402,7 +20409,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
     gpu_profile::Mark(s, SasrtResolvePartLabel(surface, 1));
     gpu_profile::CountDraw(s, SasrtResolvePartLabel(surface, 1));  // its resolves a frame
   }
-  cmd->setFramebuffer(dest->copy_framebuffer.get());
+  cmd->setFramebuffer(layer_framebuffer ? layer_framebuffer : dest->copy_framebuffer.get());
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(dest->alloc_width), float(dest->alloc_height)));
   cmd->setScissors(plume::RenderRect(int32_t(host_x), int32_t(host_y), int32_t(host_x) + (rect.right - rect.left),
                                      int32_t(host_y) + (rect.bottom - rect.top)));
@@ -20503,6 +20510,75 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
     gpu_profile::Mark(s, SasrtResolvePartLabel(surface, 0));
   TransitionSurfaceLocked(surface, plume::RenderTextureLayout::SHADER_READ);
   return DrawCopyFromSlotLocked(source_slot, dest, rect, host_x, host_y, color_scale, split ? surface : nullptr);
+}
+
+// pgr3-nx (2026-12-02, pgr3_resolve_layer_draw; the GPU block): a colour resolve into a face of a cube destination drawn
+// into that face (DrawCopyFromSlotLocked through a framebuffer over the one layer), as DrawResolveCopy draws a 2D one,
+// instead of copied by the copy engine. PGR3 renders its reflection cube every frame as six 256x256 RGBA16F faces into
+// one target, each resolved into its face and cleared (resolve flags 0x300). The copy engine's copy took a full GPU
+// wait before it, one after (its texture cache invalidate) and one before the clear that follows: 18 full waits a frame
+// in the London grid's frame capture (con40), "resolves | colour 256x256 format 10 and clear" 0.54 ms a frame. The draw
+// needs only the fragment barriers of a render-to-texture pass. Same texels: the copy shader's texel load and colour
+// write give every format of ResolveCopyFormatExact back bit for bit (the 2D resolves' own path since 2026-10-18).
+// Only a single-level cube destination of the target's host format, single-sampled, no exponent bias; anything else is
+// copied as before. false: copied as before. Read at start. In-run A/B: banjo_renut_ab_target = 401.
+REXCVAR_DEFINE_BOOL(pgr3_resolve_layer_draw, true, "PGR3/GPU",
+                    "Renut's renderer on deko3d: a colour resolve into a cube face is drawn into the face, as the 2D "
+                    "resolves are, instead of copied by the copy engine (which waits for the whole GPU three times a "
+                    "face). Same texels. false: copied as before. Read at start")
+    .lifecycle(::rex::cvar::Lifecycle::kInitOnly);
+uint64_t g_pgr3_layer_draws = 0;
+bool DrawResolveLayerCopyLocked(HostSurface *surface, HostTexture *dest, uint32_t slice, const plume::RenderRect &rect,
+                                uint32_t host_x, uint32_t host_y) {
+  static const bool on = REXCVAR_GET(pgr3_resolve_layer_draw);
+  if (!on || !IsDeko3D() || banjo::renut_gpu::g_ab_off_plain == 401)  // A/B 401: copied in the off half
+    return false;
+  auto &s = State();
+  if (!s.resolve_copy_ps || surface->samples != plume::RenderSampleCount::COUNT_1 || !dest->texture ||
+      !dest->render_target || dest->host_format != surface->format || dest->dimension != TextureDimension::Cube ||
+      dest->stacked || dest->has_stacked_alias || dest->mip_levels != 1 || dest->extra_levels != 0 ||
+      slice >= dest->depth || !ResolveCopyFormatExact(surface->format))
+    return false;
+  const uint32_t layers = dest->depth;
+  if (dest->stacked_layer_framebuffers.size() < layers) {
+    dest->stacked_layer_views.reserve(layers);
+    dest->stacked_layer_framebuffers.reserve(layers);
+    for (uint32_t z = uint32_t(dest->stacked_layer_framebuffers.size()); z < layers; ++z) {
+      plume::RenderTextureViewDesc vd = plume::RenderTextureViewDesc::Texture2D(dest->host_format);
+      vd.mipSlice = 0;
+      vd.mipLevels = 1;
+      vd.arrayIndex = z;
+      vd.arraySize = 1;
+      auto lv = dest->texture->createTextureView(vd);
+      if (!lv)
+        return false;
+      const plume::RenderTexture *att = dest->texture.get();
+      const plume::RenderTextureView *att_view = lv.get();
+      plume::RenderFramebufferDesc fbd(&att, 1);
+      fbd.colorAttachmentViews = &att_view;
+      auto fb = s.device->createFramebuffer(fbd);
+      if (!fb) {
+        Video::RetireLocked(std::move(lv));
+        return false;
+      }
+      dest->stacked_layer_views.push_back(std::move(lv));
+      dest->stacked_layer_framebuffers.push_back(std::move(fb));
+    }
+  }
+  const uint32_t source_slot = SurfaceSampleSlotLocked(surface);
+  if (source_slot == kInvalidDescriptor)
+    return false;
+  TransitionSurfaceLocked(surface, plume::RenderTextureLayout::SHADER_READ);
+  if (!DrawCopyFromSlotLocked(source_slot, dest, rect, host_x, host_y, 1.0f, nullptr,
+                              dest->stacked_layer_framebuffers[slice].get()))
+    return false;
+  ++g_pgr3_layer_draws;
+  static uint32_t logged = 0;
+  if (LogLimited(logged, 2))
+    RGPU_INFO("[renut] colour resolve of {:08X} ({}x{}) into face {} of cube {:08X} drawn into the face "
+              "(pgr3_resolve_layer_draw; {} so far)",
+              surface->guest_va, surface->width, surface->height, slice, dest->guest_va, g_pgr3_layer_draws);
+  return true;
 }
 
 // halo3-nx (2026-11-03): a resolve about to read 'surface', when another format's target over the same EDRAM view was drawn to
@@ -21693,6 +21769,9 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
         } else if (IsDeko3D() && banjo::renut_gpu::DrawResolvesOn() && slice == 0 && z == 0 &&
                    DrawResolveCopy(surface, dest, rect, host_x, host_y)) {
           // banjo-nx (2026-10-18): drawn, not copied (deko3d).
+        } else if (IsDeko3D() && banjo::renut_gpu::DrawResolvesOn() && z == 0 && dest_level == 0 && exp_bias == 0 &&
+                   DrawResolveLayerCopyLocked(surface, dest, slice, rect, host_x, host_y)) {
+          // pgr3-nx (2026-12-02, pgr3_resolve_layer_draw): a cube face, drawn into the face.
         } else {
           if (S4CaptureActive()) [[unlikely]]  // S4ep2-XBLA-nx: the frame captures
             S4CaptureNote(fmt::format("path: plain copy, rect {} {} {} {} to {},{}", rect.left, rect.top, rect.right,
