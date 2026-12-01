@@ -682,3 +682,29 @@ scene a pixel: texture-bound), the post shader ps_8E42C2E76F489581 1.8-2.0 ms (t
 only cap is 32, which would spill heavily). No run-time shader compile in these runs. Tokyo, driving with all of the
 above (con44, 2.5 minutes of wander): 27-30 fps (mostly 29), the GPU 19-20 ms a frame on the 10 s line (12.7 ms of work
 in its profile), the render thread 21-31 ms: the render thread decides the frame rate, not the GPU.
+
+### Open: the in-car camera shows only sky, and the XMA decoder's rare crash (2026-12-02)
+
+**The in-car view** (the third camera with LB: far chase, near chase, in-car, bumper, bonnet). Only the sky and the
+distant horizon backdrop are drawn, the HUD over them. A one-frame capture (con50, `deadpool_frame_diag_at_s`): the
+main 1024x600 pass has 22 draws (about 1,970 in the other views), no shadow-map pass; the reflection cube's six faces
+(437 draws) and the mirror (a 336x80 corner of the main target, resolved) are drawn as always. The renderer drops
+nothing (its skip counters are 0): the game does not issue the world's draws for this camera. The sky and the backdrop
+are the draws that take the camera's rotation alone, so the camera's position (or the cull built from it) is what is
+wrong. Ruled out on the console: the frustum-cull native (con51, `pgr3_hand_off = "82233B40"`); every switchable change
+of 2026-12-02 at once (con53b: async reads, all PGR3 natives, the memcpy / memset natives, the fetch byte order, the
+cube-face draw, the page hashes); the flush-to-zero build mode (con54: a build with `BLUR_FPCR_ONE_MODE=OFF`,
+app/out/switch-exactfp). No file fails to open at the switch. Next: the same view under the emulated GPU on the PC (a
+CPU fault if it is wrong there too), then the camera's state in guest memory.
+
+**The XMA decoder's crash** (twice in about 55 console runs: 00:49 and con52 08:18, the software closed with 2345-0102):
+`av_frame_unref` inside `avcodec_receive_frame`, from `XmaContext::DecodePacket` / `DecodeFrame` on the XMA worker,
+right as the race's first XMA sounds start (PGR3 decodes very few: 3 kicks in 110 s). The crash handler could not
+write rex_crash.log (the heap already corrupt). Read and ruled out: the context's locking (Work, Clear, Release,
+Disable all hold lock_; the split's TakePending), FFmpeg 4.4's frame pool lifetime across OpenCodec, the static VLC,
+sine-window and cosine tables (all once-guarded), the frame cache (off in PGR3: `banjo_xma_frame_cache = false`), its
+limiter (locked), the music player's Ogg Opus path (one thread), xma_frame_ / cache_prev_packet_ overruns (one byte at
+most, into raw_frame_ or padding), the GPU region's chunk release (after the submission's fence). con52 had every
+switchable change of 2026-12-02 off. The pattern is a heap corruption with the XMA frame as its victim. Next: a build
+with PLUME_DEKO3D_GUARDS (guard bytes after GPU blocks, checked) and heap checks around the XMA objects, or an ASan PC
+run to a race.
