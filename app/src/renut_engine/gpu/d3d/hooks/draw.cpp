@@ -67,7 +67,12 @@ namespace {
 constexpr u32 kE_OUTOFMEMORY = 0x8007000Eu;
 // D3DVIEWPORT9 {0, 0, 0xFFFF, 0xFFFF, 0.0, 1.0} in N&B's data (unk_82001744):
 // the whole surface.
-constexpr u32 kFullViewport = 0;  // rr6-nx: only BeginTiling / EndTiling use it, which this XDK does not have;  // katamari-nx: 0x82001744->0x820FAEB4
+// pgr3-nx (2026-12-02): XDK 2.0.2099's, {0, 0, 0x7FFFFFFF, 0x7FFFFFFF, 0.0, 1.0} at 0x820E8114: BeginTiling sub_823D85A8
+// passes it (r30, 0x820F0000 - 0x7EEC) to SetViewport sub_823CDBA0 around its clear and again at its end, and the game
+// then draws its tiled scenes with it (clamped to the tiling extent). Left at RR6's 0 (no tiling in that XDK) the
+// SetViewport calls below read nothing: the car of the lobby's preview and the colour select (BeginTiling 1280x720, 4
+// tiles) was drawn with the viewport the previous pass left, squashed to half its height under a full-size reflection.
+constexpr u32 kFullViewport = 0x820E8114;  // rr6-nx: 0 (no tiling in its XDK);  // katamari-nx: 0x82001744->0x820FAEB4
 // D3DRS_HIZWRITEENABLE's index in the render state table.
 constexpr u32 kRenderStateHiZWriteEnable = 97;
 

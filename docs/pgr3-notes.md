@@ -524,3 +524,95 @@ localized.txt line (its own copy: reached through virtual calls, the bulk list g
 Declined by the helpers, with reasons in their notes: 82412378, 82414610, 8242DF98, 82419730, 821B12D0 (the LZX
 decoder, not a wait loop), 8226E568, 8227D090 (the next candidate), 82282810, 823BBE18, 823BB6E0, 82246730, 82248128,
 82349870, 821CD0B0.
+
+### PGO + LTO: the start grid at 30 (2026-12-02)
+
+The released form (docs/building.md, "The released NRO"): an instrumented NRO (`-DBANJO_PGO=generate
+-DBANJO_SWITCH_LTO=ON`, in place, app/out/switch-pgo-gen) trained on the console (con10_pgotrain: the menus, the
+Playtime route to Tokyo, the start and the car against the first wall), `tools/pgo_merge.py` into `pgo-inplace/`, then
+`tools/build_switch_release.bat` (app/out/switch-pgo-use; no game shader inside, it reads deko3d_glsl.bin beside it).
+The ELFs of the measured builds are kept in out/elf/ (a profile symbolised with another build's ELF names the wrong
+functions). The start grid, every 10 s window of a run alike (CPU 1020, GPU 460, memory 1600):
+
+| Run | Build | Track, picture | fps | render thread | GPU |
+|---|---|---|---|---|---|
+| con11 | natives, no PGO | Tokyo, 720 + SMAA | 21.4 | 46.3 ms | 29.2 ms |
+| con14 | PGO + LTO | Tokyo, 720 + SMAA | **30.00** | 28.0 ms | 29.2 ms |
+| con15b | PGO + LTO | Tokyo, native 600, no SMAA | 30.00 | 27.7 ms | 23.9 ms |
+| con16b | PGO + LTO | London, 720 + SMAA | **30.00** | 20.8 ms | 28.9 ms |
+| con17 | PGO + LTO | London, native 600, no SMAA | 30.00 | 21.1 ms | 24.5 ms |
+
+The render thread's time fell by 40 % (46.3 -> 28.0 ms at the same view): the renderer's paths and the machine copies
+are the profile's biggest winners. Native 600 without SMAA is a picture change (the user's decision); 720 + SMAA holds 30
+on both grids, with 4.2 (Tokyo) and 4.4 ms (London) of GPU room.
+
+**Driving (con18 Tokyo, con19 London; the accelerator held, no steering: the car meets the first wall).** Tokyo's
+first 20 s of driving: 20.9 and 22.4 fps with the render thread at 24-28 ms and the GPU at 25-26 ms, the frames' median
+33-36 ms but their 90th percentile 78-84 ms and the longest 176-183 ms. Those long frames are the game thread's own (its
+waits for the renderer 0 in them, the render thread and GPU normal). Then 29.4-30.0. London: 30.00 from the start, the
+GPU at 30.3 ms a frame (SMAA 2.4 ms of it; the biggest pass, PS 484F06FA13023A8A, the world's shader, 7.7 ms for 943
+draws).
+
+**The race's file reads.** In the windows of the long frames the game read 235 MB in 15 s, 79 % of it ranges it had
+read before (`[io] ranges`), and the I/O range cache (`masseffect_io_ranges_mb`, 64 MB) thrashed: 26 hits / 289 misses,
+252 evictions. The slowest read (144 ms) is the longest frames' size. Over a longer Tokyo race (con5) the game rereads
+170-226 MB every 15 s (85-99 % rereads) of a working set of about 160 MB beyond the race's load. The cache keeps the
+bytes the game asked for, so its answers are the file's own (exact); the memory governor drops it at the low mark
+(app/src/renut_engine/gpu/render/surfaces.cpp), and the heap had 843 MB never handed out in the race. At 512 MB with a
+128 KB floor (con20, the same straight drive): 50-55 % of the reads and ~80 % of the bytes from RAM, 0 evictions in the
+first lap; the first 30 s of driving 26.4-28.1 fps (con18: 20.9-22.4), the longest frames 85-117 ms (176-183).
+
+**Who waits for the reads (con23, `masseffect_io_warning_ms = 30`, `pgr3_io_async_trace`).** Every slow read of the
+race is `Game\Areas\Tokyo_sunny.stream2` (0.5-5 MB, 30-90 ms) on the **Main XThread**, issued as an overlapped
+NtReadFile with an APC routine (context 821A0F50, one status block at 8259681C, no event). The kernel completed every read
+before returning (the `true ||` kept from Xenia), so the game's logic thread stood still for each one. New,
+`pgr3_io_async_min_kb` (sdk/src/kernel/xboxkrnl/xboxkrnl_io.cpp, AsyncReadMain): an overlapped read (a file opened
+without FILE_SYNCHRONOUS_IO_*, an explicit offset) of at least that many KB returns STATUS_PENDING and a background
+thread reads it (XFile::Read, the same call), then writes the status block, sets the event (cleared at the issue, NT's
+rule) and queues the APC to the issuing thread. The reader is an XHostThread: a guest context of its own, so
+XThread::EnqueueApc takes the target's APC lock with it (NtQueueApcThread's path) and wakes the target's alertable
+wait. The bytes are the file's; what changes is when the game sees them, as on the Xbox 360. con26 (Tokyo, the sticks
+wandering): 1,634 reads in the background, every APC delivered, no fault; the first 30 s of driving 28.7-30.0 fps (con22
+and con23 without it: 26.5-29.5). The defaults now: `masseffect_io_ranges_mb = 512`, `masseffect_io_ranges_min_kb = 128`,
+`pgr3_io_async_min_kb = 64`.
+
+Still left in the driving windows (29.5-30.0 fps on average): frames of 45-80 ms, about half of them the render thread's
+(41-68 ms, the game then waiting at Swap's frames-ahead limit) and half the game thread's own. The first PGO profile was
+trained on a car standing against a wall (con10), so the renderer's driving paths are cold in it: trained again on the
+garage and on Tokyo and London with the car moving (below).
+
+**The garage (con24, the PGO build; Gotham Career, View your cars, the sticks wandering): 30.00 fps in every window,
+the 1 % low 29.4-29.7, the GPU 23 ms, the render thread 3.2 ms.**
+
+**An audio decoder fault, once (con15).** A memory access fault in FFmpeg's `av_frame_unref`, from
+`avcodec_receive_frame` in `XmaContext::DecodeFrame` (the XMA decoder thread): the frame's side-data array held a
+misaligned pointer (0x280bbd9c2f) and the buffer reference read through it looked like sample data: heap corruption.
+Once in about ten runs of the PGO build, not in its repeat (con15b) or since; the build compiles FFmpeg with LTO and
+PGO (`BANJO_SWITCH_SDK_OPT`). Watched, not explained.
+
+### The car preview's squashed car: BeginTiling's full viewport (2026-12-02)
+
+The lobby's car preview and the colour select (the user's "obviously this isn't rendering right") showed the car
+squashed to about half its height (its wheels 2:1 ellipses) above a full-size upside-down reflection, at 720 and at
+native 600 alike (con28), so not the internal resolution. Those screens draw with predicated tiling (`[pgr3]
+BeginTiling ... count 4 rects (0,0)-(1280,192) ... (0,576)-(1280,720)`). XDK 2.0.2099's BeginTiling sub_823D85A8 sets
+the viewport from its static D3DVIEWPORT9 `{0, 0, 0x7FFFFFFF, 0x7FFFFFFF, 0.0, 1.0}` at 0x820E8114 (r30) around its
+clear and again at its end (SetViewport sub_823CDBA0, clamped to the tiling extent); EndTiling sub_823D88D0 the same.
+The hook's `kFullViewport` was RR6's 0 (no tiling in that XDK), so `native::SetViewport(d, 0)` read nothing and the
+tiled scene kept the viewport the previous pass had left. Now 0x820E8114 (app/src/renut_engine/gpu/d3d/hooks/draw.cpp).
+Confirmed on the console (con30, the same route): the Esprit whole in the preview, on its reflection.
+
+### Vertex explosions: what the other ports found (2026-12-02)
+
+The user: "look how sonic and sega all stars racing fixed its vertex explosions". Two findings are in the tree:
+
+- **ssasr-nx (Sonic & SEGA All-Stars Racing), port 394, `ssasr_oob_triangles` (on):** its big flat triangles were a
+  particle batch whose 41,040 indices ran past the vertex buffer's fetch range; the 360 fetches zeros there (the quads
+  collapse), Renut let the GPU read whatever followed in the upload ring. The list is now drawn up to its first
+  triangle past the range. PGR3's races never cut a draw (no `ssasr_oob_triangles:` line in any run): not PGR3's case.
+- **sasrt-nx (Sonic & All-Stars Racing Transformed) and ilomilo-nx, `rr6_frames_ahead` (docs/off-by-default.md):**
+  with one frame ahead the game rewrites a dynamic buffer for frame N+1 while Renut's render thread still reads it for
+  frame N (Renut reads a draw's vertices when the render thread reaches it): sasrt's skinned models exploded, ilomilo's
+  animated backdrop too; both fixed with `rr6_frames_ahead = 0` ("Frames ahead 0 fixes it performance is still good").
+  PGR3 runs with 1, and its animation worker writes every frame's skin palettes to memory the GPU fetches (sub_8227D090,
+  24 bytes a bone): the same shape. To be measured: the cost of 0 on the start grid and while driving.
