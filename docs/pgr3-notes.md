@@ -633,7 +633,7 @@ back buffer 1024x600) and the internal resolution's heights were for a game draw
 `banjo_renut_game_3d_height` (render/surfaces.cpp, 720 by default: other games as before) is the game's 3D height,
 600 in app/pgr3_switch_defaults.toml: a chosen height h now scales the targets by h / 600, so the menu's 1280x720
 gives PGR3's 3D 720 lines (its 1024x600 targets at 1228x720, x1.2) and the other rows their own heights (540: 0.9 x,
-...); each mode's most stays 1080 lines of scale (docked 1080: PGR3's 3D at 900 lines, as before). The HUD stays at
+...); each mode's most stayed 1080 lines of scale (docked 1080: PGR3's 3D at 900 lines; fixed below). The HUD stays at
 the display's resolution (the composite split after `banjo_renut_smaa_after_ps`). The width is not whole at x1.2
 (1024 -> 1228.8: the targets 1228 wide). Not exact: a picture change, the user's request.
 
@@ -650,6 +650,36 @@ the shipped settings (SMAA on):
 The grid's GPU at 32.0 ms leaves 1.3 ms to the 30 fps frame; in the driving 5 of 82 4 s windows fell under 29.5 fps.
 The pictures at 200 and 500 s: the grid, the HUD and the band where they were, the 3D sharper. The player's
 pgr3.toml (out/console_runs/play_20261202/pgr3_after_play.toml, SMAA off) is back on the card with this NRO.
+
+**Every menu row its own lines (2026-12-03; the user: "fix all the menu options for resolution to match for PGR3 like
+making docked 1080 actually docked 1080").** The 360-1080 limit and the multiple-of-9 rounding were on the scale's
+height (h x 720 / 600), so the docked rows 936 to 1080 all gave PGR3's 3D 900 lines (x1.5) and the rows between were
+a few lines off. Now (render/surfaces.cpp `ScaleHeightForLines`) the limit is on the 3D frame's lines, and a game whose
+3D is not 720 lines gets h x 720 / its height to the nearest (within half a unit, so its frame is exactly h lines);
+720-line games are as before (a multiple of 9). The rows' 3D frame (PGR3's 1024x600), new against old:
+
+| Row | Handheld | Before | Row | Docked | Before |
+|---|---|---|---|---|---|
+| 960x540 | 922x540 | 922x540 | 1280x720 | 1229x720 | 1229x720 |
+| 1024x576 | 983x576 | 986x578 | 1408x792 | 1351x792 | 1357x795 |
+| 1088x612 | 1044x612 | 1050x615 | 1536x864 | 1475x864 | 1472x863 |
+| 1152x648 | 1106x648 | 1101x645 | 1600x900 | 1536x900 | 1536x900 |
+| 1216x684 | 1168x684 | 1165x683 | 1664x936 | 1597x936 | 1536x900 |
+| 1280x720 | 1229x720 | 1229x720 | 1728x972 | 1658x972 | 1536x900 |
+| | | | 1792x1008 | 1721x1008 | 1536x900 |
+| | | | 1920x1080 | 1843x1080 | 1536x900 |
+
+The width is PGR3's own aspect (1024x600 is stretched to 16:9 at the end, as the 360's scaler did): the rows' lines
+match, their widths are 4 % narrower before that stretch. The dynamic resolution's ends follow (docked 720-1080: "3D
+at 720 780 870 930 1020 1080 lines"). The logs now give the game's lines ("Render resolution 2304x1296 (1.8x); the
+game's 600-line 3D frame at 1080 lines").
+
+con89 (out/elf/renut_pgo4_use.nro: the five-city profile, surfaces.cpp built again against it; the docked 1080 x1.8
+tried in handheld, `banjo_renut_render_height_handheld = 1080`, the console not docked), the Tokyo grid with the
+shipped settings (SMAA on): the 3D at 1843x1080, the pictures at 200 and 500 s as con87's (the idle car faded by the
+game at 500 s in both). Render thread 18.2 ms, GPU 55.8 ms, 17.9 fps at the handheld GPU clock (460.8 MHz on the
+overlay in con87). Docked the GPU runs at 768 MHz (x1.67): about 33.5 ms expected, at the edge of 30 fps (not measured:
+the console was not docked). The card has this NRO and the player's pgr3.toml.
 
 ### The car preview's squashed car: BeginTiling's full viewport (2026-12-02)
 
