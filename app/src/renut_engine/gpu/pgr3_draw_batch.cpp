@@ -171,6 +171,18 @@ REXCVAR_DEFINE_BOOL(pgr3_target_words_exact, true, "PGR3/Renderer",
                     "buffer and the first stream sources too: half the fast draws on Tokyo's grid). The surface epoch, "
                     "moved headers and depth control still count as before. The same targets. false: by the chunk")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_push_quiet_skip, true, "PGR3/Renderer",
+                    "Renut's fast draw path (#156, A/B 436): a stage's PushFloatConstants call skipped when its last call "
+                    "took the all-held exit for the same shader entry and register mask, the replay is still tracked "
+                    "and no constant group was written since: that call would push nothing and change nothing (the "
+                    "function's entry and its first reads were most of its cost). The same pushes. false: called")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_whole_held_once, true, "PGR3/Renderer",
+                    "Renut's whole-buffer geometry (#160, A/B 437): a range WholeRangeHeld already answered in this kick "
+                    "interval is not walked again (its answer cannot be yes before kWholeStableFlushes more kicks): a "
+                    "buffer written every frame walked its whole range's store cards at each of its draws. The same "
+                    "answers. false: walked at every call, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pgr3_draw_census, false, "PGR3/Debug",
                     "The per-draw batch's census (gpu/pgr3_draw_batch.h): how many fast draws change no device field "
                     "(#44), could be merged with the draw before (#26), and the kicks and stage priority changes; one "
@@ -214,6 +226,8 @@ void LatchSwitches() {
     s.on[kIndexHeaderEarly] = REXCVAR_GET(pgr3_index_header_early);
     s.on[kRangeKeysEarly] = REXCVAR_GET(pgr3_range_keys_early);
     s.on[kTargetWordsExact] = REXCVAR_GET(pgr3_target_words_exact);
+    s.on[kPushQuietSkip] = REXCVAR_GET(pgr3_push_quiet_skip);
+    s.on[kWholeHeldOnce] = REXCVAR_GET(pgr3_whole_held_once);
     s.census = REXCVAR_GET(pgr3_draw_census);
     s.fast_slot_prefetch = REXCVAR_GET(pgr3_fast_slot_prefetch);
     g_switches = s;
@@ -249,6 +263,8 @@ const char *AbName(int target) {
   case kIndexHeaderEarly: return "an indexed draw's index buffer header prefetched at the fast path's start (pgr3_index_header_early, #150)";
   case kRangeKeysEarly: return "a range draw's stream keys made early and their memo prefetched (pgr3_range_keys_early, #152)";
   case kTargetWordsExact: return "targets gathered again only when their words changed (pgr3_target_words_exact, #154)";
+  case kPushQuietSkip: return "a stage's constant push skipped when it would change nothing (pgr3_push_quiet_skip, #156)";
+  case kWholeHeldOnce: return "a whole range found written not walked again in the kick interval (pgr3_whole_held_once, #160)";
   default: return nullptr;
   }
 }

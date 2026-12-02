@@ -15,7 +15,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_pgr3_tomls as m  # noqa: E402
 
 ROUTE = ('"20:A@4r,24:A@4r,28:A@4r,32:A@4r,36:A@4r,44:B@4r,46:B@4r,48:B@4r,50:B@4r,52:B@4r,54:B@4r,62:START@4r,'
-         '74:A@4r,84:DOWN@4r,92:A@4r,102:A@4r,112:A@4r,124:A@4r,136:A@4r,150:START@4r,165:START@4r,180:START@4r"')
+         '74:A@4r,84:DOWN@4r,92:A@4r,102:A@4r,112:A@4r,124:A@4r,136:A@4r,150:START@4r,165:START@4r,180:START@4r,'
+         '195:A@4r"')
+# pgr3-nx (2026-12-02): the three STARTs skip the intro and leave the grid running only while loading is slow enough that
+# the first lands in the intro; faster builds (con71, con72) had the intro over by 150 s, so they paused, unpaused and
+# paused again (Gotham TV's pause menu over the grid). The A at 195 s takes "CONTINUE EVENT" (the selected line) when
+# paused and is one tap on a car standing at the start when not: the grid running either way.
 # The batch's new items (410-412); the render thread's existing per-draw switches that are on (their off halves: what
 # each saves PGR3); two that are off by default, on here (65 host packets, 53 texture slot skip); 1, a do-nothing control.
 TARGETS = ('410,411,412,28,30,31,32,36,37,38,39,41,42,62,63,71,72,81,82,84,172,177,178,186,187,232,235,237,239,240,'

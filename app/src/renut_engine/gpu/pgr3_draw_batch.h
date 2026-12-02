@@ -44,6 +44,8 @@ enum Item : uint32_t {
   kIndexHeaderEarly,      // #150 (A/B 433): an indexed draw's index buffer header prefetched there too (pgr3_index_header_early)
   kRangeKeysEarly,        // #152 (A/B 434): a range draw's stream keys made early, memo prefetched (pgr3_range_keys_early)
   kTargetWordsExact,      // #154 (A/B 435): targets gathered again only when their words changed (pgr3_target_words_exact)
+  kPushQuietSkip,         // #156 (A/B 436): a stage's constant push skipped when it would change nothing (pgr3_push_quiet_skip)
+  kWholeHeldOnce,         // #160 (A/B 437): a whole range found written not walked again in the interval (pgr3_whole_held_once)
   kItemCount
 };
 // The port's own A/B numbers (256-511; 401 is pgr3_resolve_layer_draw's): 410 + the item.

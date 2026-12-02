@@ -408,10 +408,30 @@ public:
         capture->narrowed = false;  // blur-nx (2026-11-13, #13)
       }
       static std::atomic<int8_t> binding_reset_latch{0};  // port 459: latched without a guard
-      const bool binding_reset = ::rex::LatchedFlag(binding_reset_latch, [&] { return bool(REXCVAR_GET(deadpool_capture_binding_reset)); });
+      // pgr3-nx (2026-12-02, #158): the render thread's give-backs (one a draw) read the two switches from a byte beside
+      // render_given_, which they write anyway (the latch above and the tuning switch were two lines more a draw: 0.3 %
+      // of the render thread). Written once, by the render thread only.
+      bool binding_reset, batches;
+      if (render_thread) {
+        u8 f = render_flags_;
+        if (!f) [[unlikely]] {
+          f = u8(1 | (::rex::LatchedFlag(binding_reset_latch,
+                                         [&] { return bool(REXCVAR_GET(deadpool_capture_binding_reset)); })
+                          ? 2
+                          : 0) |
+                 (CaptureBatchesOn() ? 4 : 0));
+          render_flags_ = f;
+        }
+        binding_reset = (f & 2) != 0;
+        batches = (f & 4) != 0;
+      } else {
+        binding_reset =
+            ::rex::LatchedFlag(binding_reset_latch, [&] { return bool(REXCVAR_GET(deadpool_capture_binding_reset)); });
+        batches = CaptureBatchesOn();
+      }
       if (binding_reset)
         capture->binding = 0;  // deadpool-nx: an undrawn capture's LastBindingOf answer
-      if (CaptureBatchesOn() && render_thread) {
+      if (batches && render_thread) {
         std::vector<DrawCapture *> &given = render_given_;
         given.push_back(capture);
         if (given.size() < kBatch)
@@ -553,6 +573,7 @@ private:
   std::vector<u32> big_held_;       // their bytes, in the same order
   size_t held_ = 0;             // their sum
   std::vector<DrawCapture *> chain_taken_;   // banjo-nx (from sa2-nx): under g_delta.mutex
+  u8 render_flags_ = 0;  // pgr3-nx (#158): 1 latched, 2 binding reset, 4 batches (the render thread's Give)
   std::vector<DrawCapture *> render_given_;  // banjo-nx (from sa2-nx): the render thread's
 };
 CapturePool g_capture_pool;

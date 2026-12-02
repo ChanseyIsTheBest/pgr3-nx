@@ -904,6 +904,13 @@ struct ConstantUpload {
   // its constants, since when that replay's dirty groups are the only ones
   // that can differ; 0 for none.
   uint64_t replay = 0;
+  // pgr3-nx (2026-12-02, #156, pgr3_push_quiet_skip / A/B 436): the call PushFloatConstants last returned from with
+  // nothing to push (its all-held exit): the entry, the register mask it was given and the replay. While they are the
+  // next call's, its replay tracked and nothing written since, that call would take the same exit and change nothing:
+  // the fast path skips it. Every other path through the function clears it (it changes valid / literals).
+  const ShaderCacheEntry *quiet_entry = nullptr;
+  const u32 *quiet_used = nullptr;
+  uint64_t quiet_replay = 0;
   // banjo-nx (banjo_gpu_literals_cbuf): the shader whose literal registers alloc holds (UploadFloatConstants).
   const ShaderCacheEntry *literals = nullptr;
   // banjo-nx (2026-10-19, banjo_deko3d_push_constants): the registers of the pushed uniform buffer that hold
@@ -1205,6 +1212,10 @@ std::vector<ClearRect> g_tiles;
 struct alignas(64) ReplayTilesHot {
   u32 tiles = 0;
   u32 predication = ~0u;
+  // pgr3-nx (2026-12-02, #159): g_handed's size (kept at its push and erase): no texture handed a target's image, so
+  // no surface's 'handed' is set (each hand-over raises one and pushes one) and HandOverBeforeDrawLocked has nothing
+  // to do but its depth flag (it read each target's surface at every draw: 0.75 % of the render thread, con71).
+  u32 handed = 0;
 };
 ReplayTilesHot g_tiles_hot;
 u32 &g_replay_predication = g_tiles_hot.predication;
@@ -2662,6 +2673,8 @@ inline bool DmcColorHandOverReadonlyOn() {
                       DmcStencilWrites(depth_control, stencil_ref_mask);  // dmc_devil-nx
   const bool sampled = banjo::renut_gpu::DepthHandOverSampledOn();
   g_handover_depth_readonly = sampled && !writes;
+  if (g_tiles_hot.handed == 0)  // pgr3-nx (#159): no surface is handed (see ReplayTilesHot::handed)
+    return;
   for (uint32_t i = 0; i < t.color_count; ++i) {
     if (t.colors[i]->handed && (!DmcColorHandOverReadonlyOn() || ((color_mask >> (4 * i)) & 0xFu) != 0u))
         [[unlikely]] {
@@ -4286,6 +4299,14 @@ inline bool StageSwapOn() {
 // One stage's float constants (see above); 'ubo' its buffer's address.
 // banjo-nx (2026-11-20, N&B's render thread against renut-nx 1.0.2 in Showdown Town): one copy (noclone): LTO's
 // constant propagation made two 6 KB copies of it, and both ran every draw (the instruction cache; 1.0.2 had one).
+// pgr3-nx (2026-12-02, #156): whether PushFloatConstants would take its all-held exit for these arguments and change
+// nothing: its last call for this stage took that exit for the same entry and mask (nothing else changes the model in
+// between: every other path clears the record), the replay is still tracked and nothing was written since.
+[[gnu::always_inline]] inline bool PushQuiet(const ConstantUpload &l, const FloatConstants &c,
+                                             const ShaderCacheEntry *e, const u32 *used) {
+  return e && l.quiet_entry == e && l.quiet_used == used && c.replay && l.quiet_replay == c.replay &&
+         l.replay == c.replay && c.dirty && *c.dirty == 0;
+}
 [[gnu::noclone]] void PushFloatConstants(plume::RenderCommandList *cmd, const FloatConstants &constants, const u32 used[8],
                         ConstantUpload &last, const ShaderCacheEntry *entry, uint64_t ubo, const GroupSummary &summary) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kPushConstants);  // blur-nx (2026-11-17)
@@ -4294,6 +4315,7 @@ inline bool StageSwapOn() {
   // 'used' names the same registers as the summary's copy when it is the summary's own mask.
   const ShaderCacheEntry *literals = summary.known ? (summary.has_literals ? entry : nullptr)
                                                    : (entry && entry->literalCount ? entry : nullptr);
+  const u32 *const used_given = used;  // pgr3-nx (#156)
   if (summary.used == used)
     used = summary.used_words;
   // banjo-nx (2026-10-27, A/B 34): its literal registers all still holding its values (lit_owner): they are its again.
@@ -4359,6 +4381,9 @@ inline bool StageSwapOn() {
       u &= ~(uint64_t(0xFF) << (56 - word * 8));
     }
     *constants.dirty = 0;
+    last.quiet_entry = entry;  // pgr3-nx (#156)
+    last.quiet_used = used_given;
+    last.quiet_replay = constants.replay;
     banjo::renut_gpu::CountPushedConstants(0, 0);
     if (sw.diag) [[unlikely]] {
       const bool vs_stage = ubo == g_pushed_buffers.address;
@@ -4371,6 +4396,7 @@ inline bool StageSwapOn() {
   // push (or whose 'valid' was lost) is pushed again without comparing it with the pushed bytes. Only 19.9 % of those
   // compares found the bytes the same (the London race), and a compare read both 64-byte copies before the push read
   // the device's again: pushing the same bytes is the same constants. Off: compared, as before.
+  last.quiet_entry = nullptr;  // pgr3-nx (#156): not the exit's answer
   const bool no_compare = ::pgr3::draw_batch::On(::pgr3::draw_batch::kPushNoCompare);
   // pgr3-nx (2026-12-02, #147, A/B 431): without the compares (and the verify form, which reads the mirror) the pushed
   // groups are not copied into the mirror (last.bytes); mirror_stale marks them for any compare that comes later.
@@ -6955,6 +6981,13 @@ bool ProveIndexCopy(const IndexKey &key, CachedIndices &c) {
 // Whether a whole range is due its copy: unwritten (the cards) since 'seen', kWholeStableFlushes kicks ago or more;
 // 'seen' restarts when it was written.
 bool WholeRangeHeld(const u8 *data, size_t bytes, uint64_t &seen) {
+  // pgr3-nx (2026-12-02, the per-draw batch's #160, pgr3_whole_held_once / A/B 437): 'seen' is this interval's: the
+  // answer below is false whatever the cards say (written: false; clean: the interval is not kWholeStableFlushes on),
+  // so the range is not walked again. A buffer the game writes every frame (the grid's "stream written lately" ranges,
+  // ~640 draws a frame) walked its whole range's cards at each of its draws: half of PagesClean's 3.5 % of the render
+  // thread (con71). Its written pages are stamped at the next walk instead, with a later serial (never cleaner).
+  if (seen == g_flush_serial && ::pgr3::draw_batch::On(::pgr3::draw_batch::kWholeHeldOnce))
+    return false;
   if (seen == UINT64_MAX || !PagesClean(data, bytes, seen)) {
     seen = g_flush_serial;
     return false;
@@ -13836,15 +13869,20 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const FloatConstants vs_constants = DrawFloatConstants(device_state, replay, false);
 #if defined(PLUME_DEKO3D)
   g_diag_draw_no_ps = !ps;  // banjo-nx (2026-10-28, diagnostic)
-  PushFloatConstants(cmd, vs_constants, vs_used, g_bound.pushed_vs, vs->entry, g_pushed_buffers.address,
-                     DrawSummaryOf(*vs));
+  // pgr3-nx (2026-12-02, the per-draw batch's #156, A/B 436): a stage whose last call took the all-held exit for this
+  // entry and mask, its replay tracked and nothing written since, is not called again (ConstantUpload::quiet_entry).
+  const bool quiet_on = ::pgr3::draw_batch::On(::pgr3::draw_batch::kPushQuietSkip);
+  if (!(quiet_on && PushQuiet(g_bound.pushed_vs, vs_constants, vs->entry, vs_used)))
+    PushFloatConstants(cmd, vs_constants, vs_used, g_bound.pushed_vs, vs->entry, g_pushed_buffers.address,
+                       DrawSummaryOf(*vs));
   // banjo-nx (2026-10-27, render thread night, A/B 31): no pixel shader, no pixel constants to push. The replay's pixel
   // dirty groups are left set, so the next draw with a pixel shader compares every group written since its last push
   // (PushFloatConstants' tracked case), as if this draw were not there.
   if (ps || ab == 31) {
     const FloatConstants ps_constants = DrawFloatConstants(device_state, replay, true);
-    PushFloatConstants(cmd, ps_constants, ps_used, g_bound.pushed_ps, ps ? ps->entry : nullptr,
-                       g_pushed_buffers.address + kPushedFloatStride, ps ? DrawSummaryOf(*ps) : SummaryOf(kNoRegisters));
+    if (!(quiet_on && PushQuiet(g_bound.pushed_ps, ps_constants, ps ? ps->entry : nullptr, ps_used)))  // #156
+      PushFloatConstants(cmd, ps_constants, ps_used, g_bound.pushed_ps, ps ? ps->entry : nullptr,
+                         g_pushed_buffers.address + kPushedFloatStride, ps ? DrawSummaryOf(*ps) : SummaryOf(kNoRegisters));
   }
   g_bound.vs_constants.replay = 0;
   g_bound.ps_constants.replay = 0;
@@ -15126,6 +15164,12 @@ void SasrtNoteExport(uint64_t sig, uint64_t moved_sig, const MemExportStream *ex
 // (DrawStateLocked runs on the render thread only: a plain flag, no guard's acquire load per key per draw).
 namespace {
 struct DrawStateKeys {
+  // pgr3-nx (2026-12-02, #157): what DrawStateLockedInner reads before the fast path at every draw, on the struct's
+  // first line with cull_both (latched by LatchDrawStateInner): the twins diagnostic's switch, its own static
+  // before, and the frame split's chunk count, a static of its own; three lines less a draw.
+  bool inner_ready = false;
+  bool tile_twins = false;
+  size_t split_chunks = ~size_t(0);
   bool cull_both = false;
   bool keep_fetches = false;
   bool fetch_verify = false;
@@ -15256,6 +15300,16 @@ REXCVAR_DEFINE_BOOL(banjo_renut_diag_tile_twins, false, "Banjo/Diagnostics",
 bool TileTwinsDiagOn() {
   static const bool on = REXCVAR_GET(banjo_renut_diag_tile_twins);
   return on;
+}
+// pgr3-nx (2026-12-02, #157): DrawStateKeys' first line for DrawStateLockedInner.
+[[gnu::cold, gnu::noinline]] void LatchDrawStateInner() {
+  if (!g_ds_keys_ready)
+    ReadDrawStateKeys();
+  DrawStateKeys &k = g_ds_keys;
+  k.tile_twins = TileTwinsDiagOn();
+  const int mb = banjo::renut_gpu::SplitFrameMb();
+  k.split_chunks = mb > 0 && IsDeko3D() ? std::max<size_t>(size_t(mb) / 16, 1) : ~size_t(0);
+  k.inner_ready = true;
 }
 struct TileTwinRecord {
   uint64_t vs = 0, ps = 0;
@@ -16849,12 +16903,13 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
 
 bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kDrawState);  // blur-nx (2026-11-17)
-  if (TileTwinsDiagOn()) [[unlikely]]  // banjo-nx (2026-11-23): before the fast path, every draw
+  const DrawStateKeys &dk = g_ds_keys;  // pgr3-nx (#157): one line for the tests below
+  if (!dk.inner_ready) [[unlikely]]  // blur-nx (2026-11-17, audit #24): ReadDrawStateKeys among them
+    LatchDrawStateInner();
+  if (dk.tile_twins) [[unlikely]]  // banjo-nx (2026-11-23): before the fast path, every draw
     NoteAnyTwin(device_state, call, replay);
-  if (!g_ds_keys_ready) [[unlikely]]  // blur-nx (2026-11-17, audit #24)
-    ReadDrawStateKeys();
   {  // sasrt-nx (2026-11-11, port 82; its GPU list's row 4; UNTESTED), sasrt_gpu_skip_cull_both: before everything else
-    const bool cull_both = g_ds_keys.cull_both;
+    const bool cull_both = dk.cull_both;
     if (cull_both && SasrtCullBothLocked(device_state, call)) [[unlikely]]
       return true;
   }
@@ -16872,10 +16927,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       return true;
     }
   }
-  static const size_t split_chunks = [] {
-    const int mb = banjo::renut_gpu::SplitFrameMb();
-    return mb > 0 && IsDeko3D() ? std::max<size_t>(size_t(mb) / 16, 1) : ~size_t(0);
-  }();
+  const size_t split_chunks = dk.split_chunks;  // pgr3-nx (#157): latched with the keys
   // sasrt-nx (2026-11-09 night, sasrt_memory_governor; port 58): at 48 MB (3 chunks) while memory is low (SASRT's
   // load frames grew the rings to 160-240 MB in its docked crashes); a frame split is submitted, the same pixels.
   if (const size_t chunk = Video::UploadsLocked().CurrentChunk();
@@ -20132,7 +20184,7 @@ void UnhandLocked(HostTexture &d) {
   if (d.handed_from->handed)
     --d.handed_from->handed;
   d.handed_from = nullptr;
-  std::erase(g_handed, &d);
+  g_tiles_hot.handed -= u32(std::erase(g_handed, &d));  // pgr3-nx (#159)
 }
 
 // Draws the resolve left out into the destination's own targets, from where its content is.
@@ -20341,6 +20393,7 @@ bool HandOverResolveLocked(HostSurface *s, HostTexture *d, const ClearRect &src,
   d->handed_color = !s->depth;
   ++s->handed;
   g_handed.push_back(d);
+  ++g_tiles_hot.handed;  // pgr3-nx (#159)
   ++g_texture_epoch;
   BumpTextureBindings(*d);  // banjo-nx (2026-10-27)
   CountHanded(*d, 0);
