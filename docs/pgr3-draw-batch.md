@@ -154,7 +154,13 @@ thread without PGO + LTO")
 | 147 | 431 | With 417's no-compare on (and no verify), a pushed group is not copied into the pushed buffer's 16 KB mirror, which only the compares read: marked stale there, and a later compare pushes it instead (con70: the copy's line 1.5 % of the render thread, the mirror's 32 KB for both stages as large as the L1) | `pgr3_push_mirror_skip` (true) |
 | 148 | 432 | With the shaders and declaration kept, the draw's mesh object slot prefetched at the fast path's start (#121's computation for this draw, which it names exactly), not only right before its first read (con70: MeshObjectHit's first read 1 % of the thread); replaces #128 | `pgr3_mesh_slot_early` (true) |
 | 149 | - | SlotLast aligned to 64 and its answer test's fields on its first two lines (checked_gen was on the third: three of each slot's lines read at every bound slot of every draw, FillTextures' largest line); replaces #135 (group counters: neutral, the groups move ~3 times a frame) | always |
+| 150 | 433 | An indexed draw's guest index buffer header prefetched at the fast path's start (WholeGeometryTry read it at every indexed draw right after its own prefetch: 0.75 %) | `pgr3_index_header_early` (true) |
+| 152 | 434 | A fast range draw's stream keys and sources made right after its geometry (DrawStreamKeys, as the full path already did), the stream memo's slots prefetched then and the entries before the constants, the sources handed to BindStreams (which looked each up again and missed on the memo: RangeEntry 0.7 %) | `pgr3_range_keys_early` (true) |
+| 151 | - | The fast path's targets' signature for the render-state lookup kept (keyed by the targets and the surface epoch, which moves when what it reads moves while `renut_color_info_epoch` is on); it read up to five surfaces' lines at each of ~1,900 lookups a frame (0.5 %) | always |
+| 154 | 435 | The fast path's targets gathered and bound again only when their five device words changed (0x3090-0x30A3), not whenever kFieldTargets is set: that field comes from the delta's 64-byte chunk at 0x3080, which also holds the index buffer and the first stream sources, so con71's census found 50.2 % of the fast draws gathering and binding targets again, every one by that field | `pgr3_target_words_exact` (true) |
+| 153 | - | The fast path's per-draw statistics (fast, whole, range and base draws, mesh hits, the trace and order counts, the texture answers' and fetch pool's) in one 128-byte struct, the names references into it: eight lines over the file's data before, a read and a write each at every draw (++g_trace_draws alone 0.2 %) | always |
 | 143 | - | The fast path's per-draw globals on lines it reads anyway: the A/B halves' draw count on FastState's first line (taken into g_ab_draws once a frame; `++g_ab_draws` was a line of its own, 0.4 %), the traced-frame and frame-diagnostic flags as one FastState byte (refreshed at their writes; two atomics' lines, 0.4 %), the tiles' count beside the replay's predication (a vector in .bss and a word in .data before, 0.3 %); the always-false g_dump_fetch test dropped from the path | always |
+| build | - | Two code-generation options for whole-run comparisons (no in-run A/B is possible): `PGR3_DRAW_OPT_LEVEL` (an -O level for render/draw.cpp alone: at -O2 its code is 14 % smaller, 669 against 781 KB; FillTextures -24 %, PushFloatConstants -41 %, DrawStateLockedInner -26 %, FastDrawLocked about the same) and `PGR3_RENUT_OMIT_FRAME_POINTER` (-fomit-frame-pointer for the render thread's files) | off |
 | census | - | `pgr3_draw_census` also counts the fast draws that gather their targets again, by cause (the targets' words, the surface epoch alone, the rest): GetHostSurfaceLocked, BindTargets and GatherTargets are ~3 % together | off |
 
 con69_batch9 (A/B 421, 420, 419, 1; 25-26 windows each): **421 -1.74 % (25/25)**, **420 -0.42 % (22/25)**, 419
@@ -164,6 +170,17 @@ without it: 40.5 ms). The profile: memmove 2.4 -> 0.9 % (421), DeviceForDraw 3.3
 con70_batch11 (A/B 422-426, 1; 16-17 windows each): **424 -2.78 % (17/17)**, **422 -2.46 % (17/17)**; 425 +1.14 %
 (0/16: the next item's prefetches do help: **off by default**), 423 +0.23 % (5/17: off), 426 +0.09 % (3/17: off), the
 control -0.18 %. With 425 off: **38.5 ms, 26.0 fps**.
+
+con71_batch18 (A/B 427-434, 1; 11-12 windows each; a heavier scene variant: GPU 26.6 ms against con70's 25.3, so its
+absolute times are not con70's): **430 -1.50 % (11/11)**, **429 -1.36 % (11/11)**, 428 -0.49 % (11/11), 431 -0.26 %
+(9/12), 433 -0.12 % (8/11), 427 -0.09 % (6/11: neutral, **off**), the control -0.04 %; 434 +0.56 % (1/11: **off**),
+**432 +2.31 % (0/12: off**; as #121, computing the probe's slot ahead costs more than its miss). The census: 50.2 % of
+the fast draws gathered their targets again, all by kFieldTargets (#154), and as many bound them again.
+
+From con72 the A/B tomls set `banjo_renut_draw_counts = false` (tools/make_batch_ab_toml.py, `--counts` to keep it): the
+10 s report's per-draw statistics are counted only with logs on, and the shipped toml has `log_level = "off"`, so a
+release never counts them; the runs kept the logs (for the A/B lines) and paid for the counting (CountPushedConstants'
+add alone 0.4 % in con71). Absolute times from con72 on are therefore not comparable with the runs before.
 
 con68_batch7 (A/B 419, 418, 1; 33-34 windows each): **419 +1.8 % render thread (0/33 lower): off**; 418 -0.2 %
 (24/34); the control -0.1 %. The profile behind 127-130 (batch 7's, line tables): the ring loop's 4.4 % is not idle:

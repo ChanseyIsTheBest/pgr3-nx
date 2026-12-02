@@ -29,6 +29,9 @@ def main():
     ap.add_argument('--targets', default=TARGETS)
     ap.add_argument('--half', default='4')
     ap.add_argument('--no-census', action='store_true', help='pgr3_draw_census off (a count a draw: ~0.7 %%)')
+    ap.add_argument('--counts', action='store_true',
+                    help='banjo_renut_draw_counts on (the 10 s report\'s per-draw statistics; a release, '
+                         'log_level "off", never counts them: off by default since con72)')
     a = ap.parse_args()
     base = open(os.path.join(here, '..', 'dist', 'switch', 'pgr3-nx', 'renut.toml'), encoding='utf-8').read()
     m.COMMENTS.clear()  # (the shipped file has its comments already)
@@ -39,6 +42,8 @@ def main():
         'banjo_renut_ab_s': a.half,
         'pgr3_draw_census': 'false' if a.no_census else 'true',
         'pgr3_inflate_verify': '0',
+        # pgr3-nx (2026-12-02): the logs kept for the A/B lines, the statistics counting off as in a release
+        'banjo_renut_draw_counts': 'true' if a.counts else 'false',
     }
     listed = set(a.targets.split(','))
     if '65' in listed:  # off by default: on for the run so that its A/B measures it

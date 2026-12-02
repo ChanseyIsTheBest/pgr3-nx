@@ -118,7 +118,7 @@ REXCVAR_DEFINE_BOOL(pgr3_texture_epoch_groups, false, "PGR3/Renderer",
                     "grid, so nearly every slot read both 16 KB bucket tables). The same answers. false: the global "
                     "generation, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(pgr3_summary_prefetch, true, "PGR3/Renderer",
+REXCVAR_DEFINE_BOOL(pgr3_summary_prefetch, false, "PGR3/Renderer",
                     "Renut's fast draw path (#138, A/B 427): the kept vertex and pixel shaders' draw summary lines "
                     "prefetched at the path's start, so the constant pushes (about half the draw later) find them; "
                     "their first reads were 0.8 % of the render thread on Tokyo's grid. A prefetch only. false: none")
@@ -148,11 +148,28 @@ REXCVAR_DEFINE_BOOL(pgr3_push_mirror_skip, true, "PGR3/Renderer",
                     "off): the group is marked stale there, and a compare that comes later pushes it instead (the copy's "
                     "line was 1.5 % of the render thread). The same pushes. false: the mirror written at every push")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(pgr3_mesh_slot_early, true, "PGR3/Renderer",
+REXCVAR_DEFINE_BOOL(pgr3_mesh_slot_early, false, "PGR3/Renderer",
                     "Renut's fast draw path (#148, A/B 432): with the shaders and declaration unchanged, the draw's mesh "
                     "object slot (from the device's stream words) prefetched at the path's start, not right before its "
                     "first read (that read was 1 % of the render thread on Tokyo's grid). A prefetch only. false: "
                     "MeshProbeMake's prefetch alone, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_index_header_early, true, "PGR3/Renderer",
+                    "Renut's fast draw path (#150, A/B 433): an indexed draw's index buffer header (the guest object the "
+                    "device names) prefetched at the path's start; WholeGeometryTry reads it at every indexed draw right "
+                    "after its own prefetch (0.75 % of the render thread). A prefetch only. false: none")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_range_keys_early, false, "PGR3/Renderer",
+                    "Renut's fast draw path (#152, A/B 434): a range draw's stream keys and sources made right after its "
+                    "geometry (DrawStreamKeys, as the full path does), the stream memo's slots prefetched then and their "
+                    "entries before the constants are pushed, the sources handed to BindStreams (which looked each up "
+                    "again: RangeEntry's misses were 0.7 % of the render thread). The same keys. false: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_target_words_exact, true, "PGR3/Renderer",
+                    "Renut's fast draw path (#154, A/B 435): the targets gathered and bound again only when their five "
+                    "device words changed, not whenever the delta's 64-byte chunk holding them did (it holds the index "
+                    "buffer and the first stream sources too: half the fast draws on Tokyo's grid). The surface epoch, "
+                    "moved headers and depth control still count as before. The same targets. false: by the chunk")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pgr3_draw_census, false, "PGR3/Debug",
                     "The per-draw batch's census (gpu/pgr3_draw_batch.h): how many fast draws change no device field "
@@ -194,6 +211,9 @@ void LatchSwitches() {
     s.on[kRingPrefetchL2] = REXCVAR_GET(pgr3_ring_prefetch_l2);
     s.on[kPushMirrorSkip] = REXCVAR_GET(pgr3_push_mirror_skip);
     s.on[kMeshSlotEarly] = REXCVAR_GET(pgr3_mesh_slot_early);
+    s.on[kIndexHeaderEarly] = REXCVAR_GET(pgr3_index_header_early);
+    s.on[kRangeKeysEarly] = REXCVAR_GET(pgr3_range_keys_early);
+    s.on[kTargetWordsExact] = REXCVAR_GET(pgr3_target_words_exact);
     s.census = REXCVAR_GET(pgr3_draw_census);
     s.fast_slot_prefetch = REXCVAR_GET(pgr3_fast_slot_prefetch);
     g_switches = s;
@@ -226,6 +246,9 @@ const char *AbName(int target) {
   case kRingPrefetchL2: return "the next ring item's lines prefetched to the L2 (pgr3_ring_prefetch_l2, #144)";
   case kPushMirrorSkip: return "pushed groups not copied into the mirror without compares (pgr3_push_mirror_skip, #147)";
   case kMeshSlotEarly: return "the draw's mesh object slot prefetched at the fast path's start (pgr3_mesh_slot_early, #148)";
+  case kIndexHeaderEarly: return "an indexed draw's index buffer header prefetched at the fast path's start (pgr3_index_header_early, #150)";
+  case kRangeKeysEarly: return "a range draw's stream keys made early and their memo prefetched (pgr3_range_keys_early, #152)";
+  case kTargetWordsExact: return "targets gathered again only when their words changed (pgr3_target_words_exact, #154)";
   default: return nullptr;
   }
 }

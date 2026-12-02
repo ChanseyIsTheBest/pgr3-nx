@@ -41,6 +41,9 @@ enum Item : uint32_t {
   kRingPrefetchL2,        // #144 (A/B 430): the next ring item's lines prefetched to the L2 (pgr3_ring_prefetch_l2)
   kPushMirrorSkip,        // #147 (A/B 431): pushed groups' mirror not written without compares (pgr3_push_mirror_skip)
   kMeshSlotEarly,         // #148 (A/B 432): the draw's mesh object slot prefetched at the fast path's start (pgr3_mesh_slot_early)
+  kIndexHeaderEarly,      // #150 (A/B 433): an indexed draw's index buffer header prefetched there too (pgr3_index_header_early)
+  kRangeKeysEarly,        // #152 (A/B 434): a range draw's stream keys made early, memo prefetched (pgr3_range_keys_early)
+  kTargetWordsExact,      // #154 (A/B 435): targets gathered again only when their words changed (pgr3_target_words_exact)
   kItemCount
 };
 // The port's own A/B numbers (256-511; 401 is pgr3_resolve_layer_draw's): 410 + the item.
