@@ -2881,6 +2881,6 @@ template <class S>
 #include "cpu/hot/pgr3_hand_stream.h"   // the Main XThread while driving
 #include "cpu/hot/pgr3_hand_worker2.h"  // the worker threads, batch 2
 #include "cpu/hot/pgr3_hand_audio3.h"   // the Audio Worker, batch 3
-#include "cpu/hot/pgr3_hand_lzx.h"      // the LZX decoder
+#include "cpu/hot/pgr3_hand_inflate.h"  // zlib 1.2.1's inflate(), on the host's zlib (pgr3-nx 2026-12-02)
 
 }  // namespace banjo::hand

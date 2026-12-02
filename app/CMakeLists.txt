@@ -225,6 +225,7 @@ set(RENUT_SOURCES
     src/gamer_picture.cpp  # pokersmash-nx (2026-11-25): the gamer picture from a Switch user's icon (keys off here)
     src/shader_prep_screen.cpp  # S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
     src/blur_small_alloc.cpp  # blur-nx (2026-11-17, #220; port 151): small C++ allocations per thread (Switch; 32 MB)
+    src/pgr3_inflate.cpp  # pgr3-nx (2026-12-02): the zlib inflate native's host side (cpu/hot/pgr3_hand_inflate.h)
     # katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO installed at start (reNut upstream's).
     src/renut_engine/dlc_install.cpp
 	src/renut_engine/FPS.cpp
@@ -293,6 +294,10 @@ endif()
 # pgr3-nx (2026-12-02, the XMA crash's hunt): the heap quarantine, a diagnostic (src/diag/pgr3_heap_quarantine.cpp):
 # free() and realloc() wrapped, freed blocks up to 4 KB held poisoned and checked for writes after free when the toml
 # sets pgr3_heap_quarantine. OFF: not linked, free() and realloc() are newlib's as they were.
+# pgr3-nx (2026-12-02): the zlib inflate native (src/pgr3_inflate.cpp) decodes with devkitPro's portlibs zlib.
+if(REXGLUE_PLATFORM_SWITCH)
+    target_link_libraries(renut PRIVATE "${DEVKITPRO}/portlibs/switch/lib/libz.a")
+endif()
 option(PGR3_HEAP_QUARANTINE "Switch: link the heap quarantine diagnostic (pgr3_heap_quarantine)" OFF)
 if(REXGLUE_PLATFORM_SWITCH AND PGR3_HEAP_QUARANTINE)
     target_sources(renut PRIVATE src/diag/pgr3_heap_quarantine.cpp)

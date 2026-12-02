@@ -20,3 +20,4 @@
 82251088 hand-written native in front of its copy (hand.txt; the 2026-12-02 batch, Main XThread)
 824788D0 hand-written native in front of its copy (hand.txt: the base's XDK memcpy, n_82C111C0)
 82478FF0 hand-written native in front of its copy (hand.txt: the base's XDK memset, n_82C116F0)
+821B12D0 hand-written native in front of its copy (hand.txt: zlib 1.2.1 inflate on the host zlib, 2026-12-02)

@@ -120,6 +120,11 @@ def main():
         if not t['n']:
             continue
         print('\n%s (mask 0x%x): %.1f%% of a core (%d samples running)' % (t['name'], t.get('mask', 0), t['cpu'], t['n']))
+        # pgr3-nx (2026-12-02): the thread's own time by kind of code (its samples' share).
+        tk = collections.Counter()
+        for fn, n in t['fn'].items():
+            tk[kind(fn)] += n
+        print('  by kind: ' + ', '.join('%s %.0f%%' % (k, 100.0 * v / t['n']) for k, v in tk.most_common()))
         for fn, n in t['fn'].most_common(a.top):
             print('  %5.1f%% of a core  %s' % (t['cpu'] * n / t['n'], fn[:110]))
 
