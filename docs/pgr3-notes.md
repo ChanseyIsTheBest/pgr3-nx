@@ -616,6 +616,27 @@ is at its 30 fps cap with the GPU (25.4 ms) the longer of the two.
 for the 4 s lines): in the 82 driving halves the render thread 17.3 ms a frame on average and 21.9 ms in the worst,
 29.64 fps on average and 28.6 in the worst, ~2,580 draws a frame (3,323 at most), the GPU 23.4 ms.**
 
+**Trained on all five cities (the user: "Make sure you train on multiple tracks").** The same instrumented NRO drove
+one Playtime street race in each of the other four cities (`tools/make_pgo_train_toml.py --city`, 600 s of driving
+each; con83 Las Vegas, con84 New York, con85 London, con86 the Nurburgring, its 3D at 720 lines, below): in Las Vegas
+and New York the scripted car finished its lap (the race results by 800 s). Their streams 7-10 and Tokyo's 6 merged
+together (`pgo_merge.py --all`: summary runs = 5) into `pgo-inplace/` (the Tokyo-only profile kept in
+out/pgo-inplace.tokyo_only_20261203 and in commit 9fbad5d4), and the release built clean from it (ninja does not
+track the .gcda files).
+
+### The 3D at 720 lines (2026-12-03)
+
+The user: "could you try and increase the games internal 3d res to 720 so it matches the 720p res handheld option".
+PGR3 draws its 3D at 1024x600 (the race's targets, every run's log: "depth target ... 1024x600", D3DDevice_Reset's
+back buffer 1024x600) and the internal resolution's heights were for a game drawing its 3D at 720: the menu's handheld
+1280x720 (`banjo_renut_render_height_handheld = 720`) was 1x, PGR3's 3D at its own 600 lines, upscaled. The new key
+`banjo_renut_game_3d_height` (render/surfaces.cpp, 720 by default: other games as before) is the game's 3D height,
+600 in app/pgr3_switch_defaults.toml: a chosen height h now scales the targets by h / 600, so the menu's 1280x720
+gives PGR3's 3D 720 lines (its 1024x600 targets at 1228x720, x1.2) and the other rows their own heights (540: 0.9 x,
+...); each mode's most stays 1080 lines of scale (docked 1080: PGR3's 3D at 900 lines, as before). The HUD stays at
+the display's resolution (the composite split after `banjo_renut_smaa_after_ps`). The width is not whole at x1.2
+(1024 -> 1228.8: the targets 1228 wide). Not exact: a picture change, the user's request.
+
 ### The car preview's squashed car: BeginTiling's full viewport (2026-12-02)
 
 The lobby's car preview and the colour select (the user's "obviously this isn't rendering right") showed the car

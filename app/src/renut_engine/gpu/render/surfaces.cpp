@@ -65,6 +65,21 @@ REXCVAR_DEFINE_BOOL(banjo_renut_keep_unused_targets, true, "Banjo/Renut",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(banjo_renut_kept_targets, 24, "Banjo/Renut",
                      "With banjo_renut_keep_unused_targets: how many unused targets are kept at most (the oldest goes)");
+// pgr3-nx (2026-12-03, the user: "increase the games internal 3d res to 720 so it matches the 720p res handheld
+// option"): the internal resolution's heights are for the 3D frame a game draws at 720 lines; a game whose own 3D frame
+// is shorter (PGR3: 1024x600, upscaled to 720 like the Xbox 360's scaler) sets its height here, and a chosen height h
+// then scales its targets by h / that height, so the menu's 1280x720 gives PGR3 720 lines of 3D (its targets x1.2).
+// Each mode's 1080 lines stay the most (docked 1080: PGR3's 3D at 900).
+REXCVAR_DEFINE_INT32(banjo_renut_game_3d_height, 720, "Banjo/Renut",
+                     "The height of the 3D frame the game draws on the Xbox 360 (720: a 720p game; PGR3: 600): "
+                     "banjo_renut_render_height_* (and the dynamic resolution's heights) are the 3D frame's heights "
+                     "in lines, its targets scaled by height / this. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// The height the internal resolution scales by (h / 720) for a chosen 3D height h.
+static int32_t ScaleHeightFor3D(int32_t h) {
+  static const int32_t base = std::clamp(int32_t(REXCVAR_GET(banjo_renut_game_3d_height)), 360, 1080);
+  return base == 720 ? h : int32_t((int64_t(h) * 720 + base / 2) / base);
+}
 REXCVAR_DEFINE_STRING(renut_resolution, "720p", "Nuts&Bolts/Graphics",
                       "Internal render resolution, by its height: 480p, 720p (the game's own), "
                       "1080p, 1440p or 4K (2160 lines). Applies from the next frame.")
@@ -675,8 +690,9 @@ void LatchResolutionScaleLocked() {
           RGPU_INFO("banjo_renut_render_height_{} = {}: {} (a multiple of 9 from 360 to 1080)", name, want, h);
         return h;
       };
-      int32_t hh = pick(banjo::renut_gpu::RenderHeightHandheld(), "handheld");
-      int32_t dh = pick(banjo::renut_gpu::RenderHeightDocked(), "docked");
+      // pgr3-nx (2026-12-03): the chosen heights are the game's 3D frame's (banjo_renut_game_3d_height)
+      int32_t hh = pick(::ScaleHeightFor3D(banjo::renut_gpu::RenderHeightHandheld()), "handheld");
+      int32_t dh = pick(::ScaleHeightFor3D(banjo::renut_gpu::RenderHeightDocked()), "docked");
       // banjo-nx (2026-10-28, GPU block, the user's ranges): each mode's range has 720 (1x, code 0) at one end; the
       // other end takes the mode's code (4 handheld, 6 docked) for the session. 2026-10-28 (night_gpu5, the user's
       // request: docked 720 to 1080): an end of 1080 is code 2 (1.5x, the docked display's own size: the HUD is drawn
@@ -693,8 +709,10 @@ void LatchResolutionScaleLocked() {
           if (!on_now)
             continue;
 #endif
-          const int32_t low = pick(DynamicHeight(docked_mode, false), docked_mode ? "dynamic docked low" : "dynamic handheld low");
-          const int32_t high = pick(DynamicHeight(docked_mode, true), docked_mode ? "dynamic docked high" : "dynamic handheld high");
+          const int32_t low = pick(::ScaleHeightFor3D(DynamicHeight(docked_mode, false)),
+                                   docked_mode ? "dynamic docked low" : "dynamic handheld low");
+          const int32_t high = pick(::ScaleHeightFor3D(DynamicHeight(docked_mode, true)),
+                                    docked_mode ? "dynamic docked high" : "dynamic handheld high");
           // sasrt-nx (2026-11-09, the user's ranges: handheld 480-720, docked 540-1080; port 52): on deko3d a range need
           // not have 720 at one end (CodeForHeightLocked gives any height a code); a mode then starts at its step nearest
           // below 720 (the 720 end where it has one, as before).
@@ -801,8 +819,8 @@ void LatchResolutionScaleLocked() {
     // blur-nx (2026-11-18, the game menu: the resolutions at once): the configured heights read at every latch, rounded
     // as at start; CodeForHeightLocked gives a new one a code (the dynamic resolution's way), its targets made anew.
     auto rounded = [](int32_t want) { return std::clamp((std::clamp(want, 360, 1080) + 4) / 9 * 9, 360, 1080); };
-    const int32_t configured = docked ? rounded(banjo::renut_gpu::RenderHeightDocked())
-                                      : rounded(banjo::renut_gpu::RenderHeightHandheld());
+    const int32_t configured = docked ? rounded(::ScaleHeightFor3D(banjo::renut_gpu::RenderHeightDocked()))
+                                      : rounded(::ScaleHeightFor3D(banjo::renut_gpu::RenderHeightHandheld()));
 #else
     const int32_t configured = docked ? heights.docked : heights.handheld;
 #endif

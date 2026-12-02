@@ -204,6 +204,9 @@ renut_occlusion_real = true
 banjo_renut_fur_shells_percent = 75
 banjo_renut_portrait_fur_shells_percent = 50
 banjo_renut_portrait_msaa_samples = 2
+# pgr3-nx (2026-12-03, the user: "increase the games internal 3d res to 720 so it matches the 720p res handheld
+# option"): PGR3 draws its 3D at 1024x600, so the heights below are its 3D frame's (720: its targets x1.2, 720 lines).
+banjo_renut_game_3d_height = 600
 banjo_renut_render_height_handheld = 720
 banjo_renut_render_height_docked = 1080
 banjo_renut_display_height_docked = 1080
