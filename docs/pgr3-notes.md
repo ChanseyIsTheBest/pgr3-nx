@@ -683,6 +683,26 @@ only cap is 32, which would spill heavily). No run-time shader compile in these 
 above (con44, 2.5 minutes of wander): 27-30 fps (mostly 29), the GPU 19-20 ms a frame on the 10 s line (12.7 ms of work
 in its profile), the render thread 21-31 ms: the render thread decides the frame rate, not the GPU.
 
+### The data archives and LZ4 / ZXC (2026-12-02, the user: "decompress them and recompress them with L4Z or ZXC")
+
+What the files are (6.0 GB): `.stream2` 3.74 GB (the cities' streaming data, an index then data), `.pak` 300 MB
+(`ENSW`...`RT00`), `.pak_hrd` 135 MB, `.gm3`, `.pk2`: **zlib** inside, level 9 (`78 DA` streams; in Tokyo_sunny.stream2's
+first 64 MB 3,110 of them, 8-160 KB each inflated; the bytes' entropy 7.94-7.99 bits). Already-compressed media besides:
+`.wma` 1.0 GB, `.bik` 609 MB, `.xwb` 133 MB. Nothing is LZX: the image has zlib (its strings at 0x82008ab8..0x82009478)
+and no XMemDecompress. **`sub_821B12D0` is zlib's `inflate()`** (it uses all six of inflate's error strings) and
+`sub_821B0AA8` its `inflate_fast`; docs/pgr3-natives-worker-main.md and pgr3_hand_lzx.h call it "the LZX decoder": that
+was wrong. A second zlib copy is at 0x8240xxxx (sub_8240D618 / 8240EBC0 / 8240FAC8 / 82404908).
+What it costs (con61_play): racing, the two loader threads XT@82252AB0 (the streaming inflate) 0.36 % of a core on
+average (7.2 % at most); the race's load, inflate about 4 % of a core on the Main XThread while the 15 s around it read
+293.5 MB in 6.0 s (about 49 MB/s, the card's speed). RR6 measured the same on this console (rr6-nx docs/progress-log.md,
+2026-11-10/11): ZXC 7 and LZ4 decoders at 200-590 MB/s against the card's 45-55 MB/s, the boot load 4.13-4.30 s whichever
+it was; RR6's data went into .lz4b (sdk/src/filesystem/lz4_blocks.cpp, sdk/thirdparty/zxc: both in this SDK too).
+So not for PGR3: its archives cannot get smaller as files (zlib-9 inside: LZ4 or ZXC over them gains nothing), and
+inflating the zlib blocks to repack them would make them bigger (LZ4's and ZXC's ratios are below zlib 9's) and the
+loads, which wait on the card, slower; what they would save is the inflate's few % of a core. The cheaper way to that
+saving, if wanted, is a native of the game's inflate (the host's zlib on the guest z_stream: the same bytes out), with
+no file changed.
+
 ### The in-car camera (fixed) and the XMA decoder's rare crash (open) (2026-12-02)
 
 **Fixed: the cockpit view and the drivers' vertex explosions were one fault, the code generator's vupkd3d128 type 6.**
