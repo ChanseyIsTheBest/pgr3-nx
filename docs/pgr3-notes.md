@@ -637,6 +637,20 @@ gives PGR3's 3D 720 lines (its 1024x600 targets at 1228x720, x1.2) and the other
 the display's resolution (the composite split after `banjo_renut_smaa_after_ps`). The width is not whole at x1.2
 (1024 -> 1228.8: the targets 1228 wide). Not exact: a picture change, the user's request.
 
+The five-city PGO + LTO release with it (out/elf/renut_pgo3_use.*; the log: "Internal heights: handheld 1536x864"),
+the shipped settings (SMAA on):
+
+| Run | Scene | Render thread | GPU | fps |
+|---|---|---|---|---|
+| con81 (Tokyo-only profile, 3D at 600) | Tokyo grid | 19.05 ms | 25.4 ms | 30.00 |
+| **con87 (five cities, 3D at 720)** | Tokyo grid | **19.12 ms** | **32.0 ms** | **29.98** |
+| con82 (Tokyo-only, 3D at 600) | Tokyo driving | 17.3 ms (21.9 worst) | 23.4 ms | 29.64 (28.6 worst) |
+| **con88 (five cities, 3D at 720)** | Tokyo driving | **16.4 ms (21.0 worst)** | **29.0 ms (32.3 worst)** | **29.89 (29.1 worst)** |
+
+The grid's GPU at 32.0 ms leaves 1.3 ms to the 30 fps frame; in the driving 5 of 82 4 s windows fell under 29.5 fps.
+The pictures at 200 and 500 s: the grid, the HUD and the band where they were, the 3D sharper. The player's
+pgr3.toml (out/console_runs/play_20261202/pgr3_after_play.toml, SMAA off) is back on the card with this NRO.
+
 ### The car preview's squashed car: BeginTiling's full viewport (2026-12-02)
 
 The lobby's car preview and the colour select (the user's "obviously this isn't rendering right") showed the car
