@@ -314,7 +314,10 @@ void NxvLine(Decoder& dc) {
 }
 
 std::mutex g_mutex;
-std::map<uint32_t, Decoder> g_decoders;
+// pgr3-nx (2026-12-03): by Bink's frame buffers and the movie id (fb << 32 | id). A movie file keeps its id across its
+// opens now (sfd_hevc.cpp's IdFor), so two players of one movie at once (a menu built again while the old one fades)
+// would have shared a decoder and sent it back and forth between their frames; each player has its own frame buffers.
+std::map<uint64_t, Decoder> g_decoders;
 
 void CloseIdle() {
   const auto now = std::chrono::steady_clock::now();
@@ -450,7 +453,8 @@ REX_HOOK_RAW(sub_824F9E48) {
   }
 #if RENUT_NXVIDEO
   std::lock_guard<std::mutex> lock(g_mutex);
-  auto it = g_decoders.find(id);
+  const uint64_t key = uint64_t(fb) << 32 | id;
+  auto it = g_decoders.find(key);
   if (it == g_decoders.end()) {
     CloseIdle();
     auto movie = rex::filesystem::FindSfdHevcMovie(id);
@@ -459,7 +463,7 @@ REX_HOOK_RAW(sub_824F9E48) {
         REXLOG_WARN("[hevc] a tagged frame of movie id {} that is not open", id);
       return;
     }
-    it = g_decoders.emplace(id, Decoder{}).first;
+    it = g_decoders.emplace(key, Decoder{}).first;
     it->second.ahead = StartAhead(movie);
     it->second.movie = std::move(movie);
   }

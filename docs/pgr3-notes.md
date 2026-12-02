@@ -920,3 +920,17 @@ race at 30 fps. The play build (renut_play_nvfix: the quarantine not linked) is 
 (it costs nothing and catches a future writer).
 A test toml's keys go before its first [table] (`[input_p1]`): appended at the end they fell into `[input_p2]` and the
 game ignored them (the first quarantine run, and the Ryujinx runs' `nfsmw_captura_cada_s`).
+
+**The menu movies' noise on a second visit: the read cache kept the old movie id (2026-12-03; the user: "videos in
+menus by going back and forth in menus they get glitchy").** The player's session (out/console_runs/play_20261203,
+renut_112.log, and the Album's clips and screenshot in out/album_20261203: the career menu's video wall green and red
+noise, the city movies green between cities) logged `a tagged frame of movie id 6 that is not open` at the second
+visit to the championship select (08:07:13; only the first four are logged). Each open of a NAME.bik.hevc took a new
+movie id (sfd_hevc.cpp, `NewId`) and the tags carrying it are written into the bytes a read returns; the exact-range
+read cache under the handle (host_path_file.cpp, `masseffect_io_ranges_mb`: 512 MB, reads of 128 KB and more, 418 hits
+between 08:07:00 and 08:07:15) keeps those bytes by path and offset. The second visit opened the movies again (ids
+13-19) and Bink's reads were answered from the cache with the first visit's tags (ids 4-10), pruned 10 s after they
+closed: the hook found no movie, Bink decoded nothing and the frame showed whatever was in its buffers. Now a movie
+file keeps its first id across opens (`Registry::IdFor`: any cached copy of its bytes is right), and the hook's
+decoders are keyed by Bink's frame buffers and the id (fb << 32 | id), so two players of one movie at once do not share
+a decoder.
