@@ -702,6 +702,15 @@ inflating the zlib blocks to repack them would make them bigger (LZ4's and ZXC's
 loads, which wait on the card, slower; what they would save is the inflate's few % of a core. The cheaper way to that
 saving, if wanted, is a native of the game's inflate (the host's zlib on the guest z_stream: the same bytes out), with
 no file changed.
+Measured (the user: "Anything that compresses better than zlib ... but same speed", then "Measure it on a slice"; two 64
+MB slices of Tokyo_sunny.stream2 at 0 and 300 MB, 3,690 and 9,929 zlib blocks, each recompressed on its own as the game
+decodes them; Python 3.14's zstd 1.5.7, zlib, lzma; the PC, one thread): zlib 9 99.9 % of the game's bytes (the same
+codec), decode 470-520 MB/s; zstd 9 99 %; **zstd 19 95 %**, decode 680-700 MB/s; zstd 22 the same 95 %; LZMA 9 88 %,
+decode 47-53 MB/s (ten times slower than zlib). A zstd dictionary trained on slice A's blocks (64, 112, 256 KB) changed
+nothing: 95.0-95.7 % with its size counted, on A and on B, which it never saw. The blocks are small (median 8-16 KB
+inflated) and zlib 9 is near what they allow: about 5 % (~200 MB over the zlib archives, ~0.3 s of a race load's 6 s
+of reading) is not worth repacking them. In the London race (play_20261202b) the two loader threads spent about 20 % of
+a core in the inflate (Tokyo's route: 0.4 %), on the cores the game thread uses: the native inflate is the useful part.
 
 ### The in-car camera (fixed) and the XMA decoder's rare crash (open) (2026-12-02)
 
