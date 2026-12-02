@@ -756,3 +756,24 @@ Console, the hardened build (renut_xma_harden, the card's NRO since): three race
 check silent; in the race the XMA worker decodes 850-1,150 contexts a second (the "3 kicks in 110 s" is the menus
 only), so the risky moment is the race's first decodes after the load. Three runs cannot prove a fault seen twice in
 about 55 gone: the next crash at this site, or the check's line, says more.
+
+**The writer found: the movie decoder's nvtegra driver reference (2026-12-02 evening, the user: "Hunt please").** A heap
+quarantine (app/src/diag/pgr3_heap_quarantine.cpp, linked only with -DPGR3_HEAP_QUARANTINE=ON, on with
+`pgr3_heap_quarantine = true`: free()d blocks up to 4 KB held back, poisoned with 0xF5EEF5EEF5EEF5EE, checked by a
+thread for writes; free()/realloc() of arena, misaligned or held blocks logged) crashed the first run during the boot
+movies with the fault address 0xF5EEF5EEF5EEF5FE, the poison + 0x10, in `av_buffer_ref` under `av_nvtegra_driver_init`,
+from `nxv_open` (tools/switch/nxvideo) on the H.265 movie thread (pgr3_bink_hevc.cpp's DecodeTo). The disassembly of the
+prebuilt FFmpeg 7.1 (devkitPro's, averne's nvtegra): av_nvtegra_driver_init keeps the driver state in a static
+AVBufferRef, returns that very reference to its first caller (av_buffer_create's result) and av_buffer_ref of it to the
+later ones; its free callback clears the static only when the last reference goes. Every NVDEC device takes one. When
+the first device closes while another holds the state (the player opens the next movie ahead), av_buffer_unref frees
+the static's AVBufferRef and the static is left dangling: the next device's av_buffer_ref reads a buffer pointer from
+whatever got that memory and adds one to the word 16 bytes into it (AVBuffer's refcount). Out of the quarantine that is
+a silent increment in somebody's block: FFmpeg's XMA side data, as the crashes found. Fixed in nxvideo.c (keep_driver):
+before the first device opens, once (pthread_once), the shim takes the first reference and never releases it, so the
+static stays valid and each device has its own; the driver stays initialised between movies. Console, the quarantine
+build with the fix (con60_nvfix1-2): no crash, about 1.25 million freed blocks held and checked a run, 0 reports, the
+race at 30 fps. The play build (renut_play_nvfix: the quarantine not linked) is the card's NRO. The XMA hardening stays
+(it costs nothing and catches a future writer).
+A test toml's keys go before its first [table] (`[input_p1]`): appended at the end they fell into `[input_p2]` and the
+game ignored them (the first quarantine run, and the Ryujinx runs' `nfsmw_captura_cada_s`).

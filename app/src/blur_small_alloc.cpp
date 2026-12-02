@@ -418,6 +418,13 @@ void Enable() {
 
 uint64_t Exhausted() { return G().exhausted; }
 
+// pgr3-nx (2026-12-02): the arena's bounds, for the heap quarantine's free() check (src/diag/pgr3_heap_quarantine.cpp:
+// a block of the arena handed to free() would corrupt newlib's lists). Zero before Enable.
+void ArenaRange(uintptr_t* begin, uintptr_t* end) {
+  *end = reinterpret_cast<uintptr_t>(g_end.load(std::memory_order_acquire));
+  *begin = reinterpret_cast<uintptr_t>(g_begin.load(std::memory_order_acquire));
+}
+
 }  // namespace blur::small_alloc
 
 // ssasr-nx (2026-11-27, batch 5 H27): the allocations the arena does not take (over 512 bytes, or before it exists),
@@ -519,6 +526,7 @@ void operator delete[](void* p, const std::nothrow_t&) noexcept {
 namespace blur::small_alloc {
 void Enable() {}
 uint64_t Exhausted() { return 0; }
+void ArenaRange(uintptr_t* begin, uintptr_t* end) { *begin = *end = 0; }
 }  // namespace blur::small_alloc
 
 #endif

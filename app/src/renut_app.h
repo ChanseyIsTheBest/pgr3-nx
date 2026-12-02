@@ -36,6 +36,8 @@
 #if defined(KATAMARI_BUILTIN_CONFIG)
 #include "katamari_builtin_config.h"  // generated from app/katamari_switch_defaults.toml and katamari_switch.toml (CMake)
 #endif
+// pgr3-nx (2026-12-02): src/diag/pgr3_heap_quarantine.cpp's start, linked only with -DPGR3_HEAP_QUARANTINE=ON.
+extern "C" __attribute__((weak)) void Pgr3HeapQuarantineStart();
 namespace blur::small_alloc {
 void Enable();  // blur-nx (2026-11-17, #220; renut-ultimate port 151): src/blur_small_alloc.cpp, after setup
 }
@@ -267,6 +269,9 @@ public:
         // blur-nx (2026-11-17, #220; renut-ultimate port 151): the small-block arena, blur_small_alloc_mb (32 MB by
         // default, Blur's size; 0 in a game's toml turns it off). Before the DLC install, as Blur has it.
         blur::small_alloc::Enable();
+        // pgr3-nx (2026-12-02): the heap quarantine (src/diag/pgr3_heap_quarantine.cpp, built only with
+        // -DPGR3_HEAP_QUARANTINE=ON; weak, so other builds skip it), after the arena so it knows the arena's bounds.
+        if (&Pgr3HeapQuarantineStart) Pgr3HeapQuarantineStart();
         // katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO / exe installed before the game
         // starts (reNut upstream's installer, renut_engine/dlc_install.cpp, as banjo-nx does).
         renut::dlc::InstallPackages(runtime());

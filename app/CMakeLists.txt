@@ -290,6 +290,16 @@ else()
     add_executable(renut ${RENUT_SOURCES})
 endif()
 
+# pgr3-nx (2026-12-02, the XMA crash's hunt): the heap quarantine, a diagnostic (src/diag/pgr3_heap_quarantine.cpp):
+# free() and realloc() wrapped, freed blocks up to 4 KB held poisoned and checked for writes after free when the toml
+# sets pgr3_heap_quarantine. OFF: not linked, free() and realloc() are newlib's as they were.
+option(PGR3_HEAP_QUARANTINE "Switch: link the heap quarantine diagnostic (pgr3_heap_quarantine)" OFF)
+if(REXGLUE_PLATFORM_SWITCH AND PGR3_HEAP_QUARANTINE)
+    target_sources(renut PRIVATE src/diag/pgr3_heap_quarantine.cpp)
+    set_source_files_properties(src/diag/pgr3_heap_quarantine.cpp PROPERTIES COMPILE_OPTIONS "-fno-omit-frame-pointer")
+    target_link_options(renut PRIVATE "LINKER:--wrap=free,--wrap=realloc")
+endif()
+
 # Port 193 (TFU-nx's): the build stamp header, rewritten on every build when its text changes (a custom target with no
 # output runs every time; the script leaves the header alone when the commit is the same).
 if(REXGLUE_PLATFORM_SWITCH)
