@@ -421,7 +421,71 @@ inline void NoteRead(uint64_t us, uint32_t bytes, const std::string_view path,
  * issued (NT's rule: a waiter must not see an earlier completion's signal). The bytes are the file's own: what changes
  * is when the game sees them, as on the console.
  */
+/*
+ * pgr3-nx (2026-12-03, the user's race restarts in London: Admiralty Arch pink and purple for a frame or two at the
+ * countdown). The physical ranges the overlapped reads in flight write, so the renderer can wait for one before it
+ * reads a texture there (WaitAsyncReadsOver, io_hooks.h). The game draws a building whose texture its stream is still
+ * reading: on the Xbox 360 the GPU reaches the draw a frame later, the read long done; Renut's render thread reads the
+ * texture as soon as it takes the draw, and took zeros (the log at the pink frame: "textures with an all-zero level:
+ * 53 marked", 14 more than at the race's start; zero chroma is magenta through PGR3's colour encoding) until the read
+ * marked the pages and the next check uploaded it again. Written only from the queueing thread and AsyncReadMain
+ * (under g_pending_mutex), read without the lock by the renderer's check (a slot's id last).
+ */
+struct PendingRange {
+  std::atomic<uint64_t> id{0};               // 0: free
+  std::atomic<uint32_t> first{0}, end{0};    // physical bytes [first, end)
+};
+constexpr int kPendingRanges = 64;
+PendingRange g_pending[kPendingRanges];
+std::atomic<uint32_t> g_pending_count{0};
+std::mutex g_pending_mutex;
+std::condition_variable g_pending_cv;
+uint64_t g_pending_next = 1;  // under g_pending_mutex
+std::atomic<uint64_t> g_pending_waits{0}, g_pending_wait_us{0}, g_pending_wait_worst{0}, g_pending_untracked{0},
+    g_pending_timeouts{0};
+
+// A read's physical range taken into the table: its slot, or -1 (not physical memory, or no free slot: counted).
+int RegisterPendingRange(rex::memory::Memory* memory, uint32_t buffer, uint32_t length) {
+  rex::memory::BaseHeap* heap = memory ? memory->LookupHeap(buffer) : nullptr;
+  if (!heap || !length || heap->heap_type() != rex::memory::HeapType::kGuestPhysical) return -1;
+  const uint32_t first = static_cast<rex::memory::PhysicalHeap*>(heap)->GetPhysicalAddress(buffer);
+  std::lock_guard lock(g_pending_mutex);
+  for (int i = 0; i < kPendingRanges; ++i) {
+    PendingRange& p = g_pending[i];
+    if (p.id.load(std::memory_order_relaxed) == 0) {
+      p.first.store(first, std::memory_order_relaxed);
+      p.end.store(first + length, std::memory_order_relaxed);
+      p.id.store(g_pending_next++, std::memory_order_release);
+      g_pending_count.fetch_add(1, std::memory_order_release);
+      return i;
+    }
+  }
+  g_pending_untracked.fetch_add(1, std::memory_order_relaxed);
+  return -1;
+}
+
+// After the read wrote its bytes and marked their pages (XFile::Read).
+void ReleasePendingRange(int slot) {
+  if (slot < 0) return;
+  {
+    std::lock_guard lock(g_pending_mutex);
+    g_pending[slot].id.store(0, std::memory_order_release);
+    g_pending_count.fetch_sub(1, std::memory_order_release);
+  }
+  g_pending_cv.notify_all();
+}
+
+bool PendingOver(uint32_t first, uint32_t end) {
+  for (const PendingRange& p : g_pending) {
+    if (p.id.load(std::memory_order_acquire) && p.first.load(std::memory_order_relaxed) < end &&
+        first < p.end.load(std::memory_order_relaxed))
+      return true;
+  }
+  return false;
+}
+
 struct AsyncRead {
+  int pending_slot = -1;  // pgr3-nx (2026-12-03): its range in g_pending (RegisterPendingRange)
   object_ref<XFile> file;
   object_ref<XEvent> event;
   object_ref<XThread> thread;  // the issuing thread (its APC)
@@ -463,6 +527,7 @@ void AsyncReadMain() {
     uint32_t bytes_read = 0;
     const uint64_t t0 = NowUs();
     const X_STATUS result = r.file->Read(r.buffer, r.length, r.offset, &bytes_read, r.apc_context);
+    ReleasePendingRange(r.pending_slot);  // pgr3-nx (2026-12-03): its bytes written, their pages marked
     const uint64_t t1 = NowUs();
     NoteRead(t1 - t0, bytes_read, r.file->path(), r.offset);
     MaybeSummaryIo(t1);
@@ -547,11 +612,18 @@ std::string AsyncReadsSummary() {
   if (!issued) return {};
   const uint64_t done = a.completed.load(std::memory_order_relaxed);
   return fmt::format("async reads (pgr3_io_async_min_kb): {} issued, {} completed ({} APCs queued), {:.1f} MB; issue "
-                     "to completion {:.1f} ms on average, worst {:.1f} ms",
+                     "to completion {:.1f} ms on average, worst {:.1f} ms; renderer reads that waited for one in "
+                     "flight over their memory {} ({:.1f} ms in all, worst {:.1f} ms, {} gave up at the cap), reads not "
+                     "tracked {}",
                      issued, done, a.apcs.load(std::memory_order_relaxed),
                      a.bytes.load(std::memory_order_relaxed) / (1024.0 * 1024.0),
                      done ? a.us_waiting.load(std::memory_order_relaxed) / 1000.0 / double(done) : 0.0,
-                     a.us_waiting_worst.load(std::memory_order_relaxed) / 1000.0);
+                     a.us_waiting_worst.load(std::memory_order_relaxed) / 1000.0,
+                     g_pending_waits.load(std::memory_order_relaxed),
+                     g_pending_wait_us.load(std::memory_order_relaxed) / 1000.0,
+                     g_pending_wait_worst.load(std::memory_order_relaxed) / 1000.0,
+                     g_pending_timeouts.load(std::memory_order_relaxed),
+                     g_pending_untracked.load(std::memory_order_relaxed));
 }
 
 }  // namespace
@@ -627,6 +699,27 @@ static bool IsValidPath(const std::string_view s, bool is_pattern) {
 // gears-nx (2026-11-28): rex/kernel/xboxkrnl/io_hooks.h.
 std::atomic<BeforeOpenHook> g_before_open{nullptr};
 void SetBeforeOpenHook(BeforeOpenHook hook) { g_before_open.store(hook); }
+
+// pgr3-nx (2026-12-03): rex/kernel/xboxkrnl/io_hooks.h (the table above, g_pending).
+uint64_t WaitAsyncReadsOver(uint32_t physical_first, uint32_t length, uint32_t max_ms) {
+  if (g_pending_count.load(std::memory_order_acquire) == 0 || !length) return 0;
+  const uint32_t end = physical_first + length;
+  if (!PendingOver(physical_first, end)) return 0;
+  const auto t0 = std::chrono::steady_clock::now();
+  bool done;
+  {
+    std::unique_lock lock(g_pending_mutex);
+    done = g_pending_cv.wait_for(lock, std::chrono::milliseconds(max_ms),
+                                 [&] { return !PendingOver(physical_first, end); });
+  }
+  const uint64_t us = uint64_t(
+      std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+  g_pending_waits.fetch_add(1, std::memory_order_relaxed);
+  g_pending_wait_us.fetch_add(us, std::memory_order_relaxed);
+  MaxAtomic(g_pending_wait_worst, us);
+  if (!done) g_pending_timeouts.fetch_add(1, std::memory_order_relaxed);
+  return us;
+}
 
 u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
                        ppc_ptr_t<X_OBJECT_ATTRIBUTES> object_attrs,
@@ -785,6 +878,7 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
       r.offset = byte_offset;
       r.apc_context = apc_context.guest_address();
       r.issued_us = NowUs();
+      r.pending_slot = RegisterPendingRange(r.memory, r.buffer, r.length);  // pgr3-nx (2026-12-03)
       QueueAsyncRead(std::move(r));
       REXKRNL_IMPORT_RESULT("NtReadFile", "{:#x} (queued for the async reader)", X_STATUS_PENDING);
       return X_STATUS_PENDING;

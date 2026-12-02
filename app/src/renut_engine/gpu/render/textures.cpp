@@ -3,6 +3,7 @@
  */
 #include "renut_engine/gpu/render/textures.h"
 #include <rex/latched_switch.h>  // port 459
+#include <rex/kernel/xboxkrnl/io_hooks.h>  // pgr3-nx (2026-12-03): WaitAsyncReadsOver
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 
@@ -467,6 +468,20 @@ void KnowGuestExtent(const TextureFetch &fetch, HostTexture &t) {
   }
 }
 
+// pgr3-nx (2026-12-03, the user: "it's not meant to be pink and glitched there"; Admiralty Arch at a restart's
+// countdown, a frame or two): the game draws a building whose texture its stream is still reading in the background
+// (pgr3_io_async_min_kb); the Xbox 360's GPU reaches the draw a frame later, the read done, while the render thread
+// takes it at once and read the texture before its bytes came (zeros: magenta through PGR3's colour encoding) until
+// the read marked the pages and the next check uploaded it again. A read still in flight over the texture's guest
+// extent is waited for first (rex/kernel/xboxkrnl/io_hooks.h; one atomic load when none is in flight, the common case;
+// at most 150 ms, then as before). Before an upload reads the bytes and before a check hashes them.
+void WaitStreamReadsLocked(HostTexture &t) {
+  for (u32 i = 0; i < 2; ++i) {
+    if (t.sample_pages[i] && t.sample_sizes[i])
+      rex::kernel::xboxkrnl::WaitAsyncReadsOver(t.sample_pages[i] << 12, t.sample_sizes[i], 150);
+  }
+}
+
 // The ends SampleHash reads of a region, and the spans between them.
 constexpr uint32_t kSampleEndBytes = 256;
 constexpr uint32_t kSampleProbes = 8;
@@ -638,6 +653,7 @@ uint64_t CheckedHash(const TextureFetch &fetch, HostTexture &t, bool sampled) {
     banjo::renut_gpu::CountTextureCards(bytes, 0);
     return t.last_hash;
   }
+  WaitStreamReadsLocked(t);  // pgr3-nx (2026-12-03): a stream read still writing it
   const uint64_t hash = sampled ? SampleHash(fetch, t) : ContentHash(fetch, t);
   t.last_hash = hash;
   t.hash_interval = cards ? CardsInterval() : UINT64_MAX;
@@ -849,6 +865,8 @@ uint64_t g_zero_rechecks = 0, g_zero_reuploads = 0, g_zero_marked = 0;
 // when the command list is submitted if 'defer_read'.
 bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kUpload);  // blur-nx (2026-11-17)
+  KnowGuestExtent(fetch, t);
+  WaitStreamReadsLocked(t);  // pgr3-nx (2026-12-03): the bytes a stream read is still writing come first
   // blur-nx (2026-11-18, the census's #7 and #24): which textures upload again, and how much.
   if (::renut::gpu::host_batch::CensusOn()) {
     const uint64_t bytes = uint64_t(t.width) * t.height * 4;  // (a size's measure: four bytes a texel)

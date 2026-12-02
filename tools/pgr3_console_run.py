@@ -81,6 +81,9 @@ def main():
     a.add_argument('--shaders')
     a.add_argument('--put', action='append', default=[])
     a.add_argument('--shots', default='')
+    # pgr3-nx (2026-12-03, the race start's one-frame pink flashes: a screenshot cannot catch them): the Capture button
+    # held at these seconds, the console's own video of the last ~30 s saved to the Album (album-get fetches it).
+    a.add_argument('--captures', default='')
     a.add_argument('--until', type=float, default=180)
     a.add_argument('--no-kill', action='store_true')
     args = a.parse_args()
@@ -121,17 +124,25 @@ def main():
         print('the game did not start: stopping, no more presses')
         sys.exit(1)
     print('started', time.strftime('%H:%M:%S'), flush=True)
-    for s in sorted(float(x) for x in args.shots.split(',') if x.strip()):
+    events = [(float(x), 'shot') for x in args.shots.split(',') if x.strip()]
+    events += [(float(x), 'capture') for x in args.captures.split(',') if x.strip()]
+    for s, kind in sorted(events):
         if s > args.until:
             break
         wait = start + s - time.time()
         if wait > 0:
             time.sleep(wait)
         try:
-            bot.shot(os.path.join(out, 'shot_%04d.jpg' % int(s)))
-            print('shot at %d s' % s, flush=True)
+            if kind == 'capture':
+                bot.send('press CAPTURE')
+                time.sleep(1.5)
+                bot.send('release CAPTURE')
+                print('capture held at %d s (%s)' % (s, time.strftime('%H:%M:%S')), flush=True)
+            else:
+                bot.shot(os.path.join(out, 'shot_%04d.jpg' % int(s)))
+                print('shot at %d s' % s, flush=True)
         except (OSError, ValueError) as e:
-            print('shot', s, 'failed:', e, flush=True)
+            print(kind, s, 'failed:', e, flush=True)
     wait = start + args.until - time.time()
     if wait > 0:
         time.sleep(wait)

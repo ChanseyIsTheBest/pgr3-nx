@@ -934,3 +934,33 @@ closed: the hook found no movie, Bink decoded nothing and the frame showed whate
 file keeps its first id across opens (`Registry::IdFor`: any cached copy of its bytes is right), and the hook's
 decoders are keyed by Bink's frame buffers and the id (fb << 32 | id), so two players of one movie at once do not share
 a decoder.
+
+**The race start's pink buildings: textures read before their stream read landed (2026-12-03; the user: "yeah it's
+not meant to be pink and glitched there", "I'd prefer if we could fix the issue instead of going to rr6_frames_ahead
+= 0").** The player's clip 2026120308090600 (out/album_20261203; tools' pink scan: frame 595 of 655) shows Admiralty
+Arch's inner wall and tower magenta and purple for a frame or two at a career event's restart countdown ("5"), the
+stone's detail kept: the colour of a texture whose chroma is zero through PGR3's colour encoding. The log at that
+second: `[levels] textures with an all-zero level: 53 marked` (39 at the race's first start; dishonored-nx's zero-level
+recheck counts uploads that found a level of zeros). Since 2026-12-02 the game's overlapped stream reads complete in
+the background (`pgr3_io_async_min_kb = 64`), as on the Xbox 360; the game draws a building whose textures its stream
+is still reading, which the 360's GPU reaches a frame later with the read done, while Renut's render thread takes the
+draw at once and read the texture before its bytes came (the read marks the pages when done, and the next check
+uploaded it again: a frame or two of zeros). Ruled out on the way: the fences (they complete only after the render
+thread read the batch, deferred texture fills and the cleaner's reads included), the kept answers (con92 with
+`banjo_renut_fast_draw_verify` and `banjo_renut_texture_slot_skip_verify` over three restarts: no difference), the
+resolve alias (same format and size only), the 720-line scale switch (the restarts keep 1.2x). Three Playtime runs
+with 59 captures (tools/pgr3_console_run.py `--captures`: the Capture button held, the console's own clip; con90 at
+720 lines, con91 at 600, con92 with the checks) showed no pink frame: the Playtime event streams less at its restart
+(0-10 zero-level marks against the career event's 14).
+The fix keeps the background reads and one frame ahead: the reads in flight register the physical range they write
+(xboxkrnl_io.cpp, 64 slots, read without a lock), and before the render thread uploads a texture or hashes its bytes
+it waits for a read still writing its guest extent (render/textures.cpp `WaitStreamReadsLocked`, at most 150 ms; one
+atomic load when no read is in flight). The `[io]` summary's async line counts the waits.
+con93 (out/elf/renut_pgo6_use.nro: this and the movie fix; the player's settings, three Playtime restarts, then the
+event abandoned and two B presses back to the city select): 362 async reads, **0 waits** and no zero-level upload: the
+Playtime restarts did not hit the case, so the wait is in but not yet seen to act; the race held 30.0 fps (render
+18.5 ms, GPU 28.7 ms). Not proven: the career event's restart (the player's) is the reproduction; if the pink comes
+again, its log's `[levels]` and async lines at that second say whether a read was in flight. The second visit to the
+city select opened the movies under their first ids (4-10, `in_tokyo.bik` decoded, no "not open"), the video wall
+playing (out/album_20261203/con93): the menu movie fix confirmed. The card has renut_pgo6_use.nro and the player's
+pgr3.toml.
