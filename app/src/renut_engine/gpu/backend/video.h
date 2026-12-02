@@ -150,6 +150,9 @@ struct VideoState {
   uint32_t kick_lists_used[kFramesInFlight] = {};
   plume::RenderCommandList *pending_list = nullptr;
   uint64_t pending_ticket = 0;
+  // pgr3-nx (2026-12-02, pgr3_kick_in_stream / A/B 411): pending_list was ended in the command stage's stream (its end
+  // is played there, in order): submitted through the stream too, or after a drain.
+  bool pending_staged = false;
   uint32_t list_draws = 0;
   // Port 164 (banjo_deko3d_progressive_submit): the frame's draws so far and the previous frame's (the piece size).
   uint32_t frame_draws = 0, last_frame_draws = 0;

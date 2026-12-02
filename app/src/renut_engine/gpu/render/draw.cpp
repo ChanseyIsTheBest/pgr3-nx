@@ -6,6 +6,7 @@
 #include "renut_engine/gpu/render/texture_layout.h"  // ssasr-nx (2026-11-28): TiledOffset2D (small readbacks)
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
+#include "renut_engine/gpu/pgr3_draw_batch.h"  // pgr3-nx (2026-12-02, the per-draw batch)
 #include "renut_engine/gpu/render/smaa.h"
 #include "renut_engine/gpu/render/ui_scale.h"  // banjo-nx (2026-10-21, internal resolution)  // banjo-nx (2026-10-21): banjo_renut_smaa
 
@@ -12530,6 +12531,42 @@ void SetSampleMaskLocked(plume::RenderCommandList *cmd, const GuestDevice &devic
 #endif
 }
 
+// pgr3-nx (2026-12-02, the per-draw batch's census, pgr3_draw_census): how many fast draws change no device field since
+// the draw before (#44, an express path's share), and of those how many continue the draw before's range with the same
+// list primitive, index buffer and base, one instance (#26: one GPU draw could take both), and also with no float
+// constant group written since (the replay's dirty masks, before this draw's push consumes them).
+struct Pgr3LastCall {
+  bool valid = false;
+  u32 primitive = 0, ib = 0, end = 0;
+  int64_t base = 0;
+};
+Pgr3LastCall g_pgr3_last_call;
+[[gnu::cold, gnu::noinline]] void Pgr3DrawCensus(const GuestDevice &device, const DrawCall &call, u32 fields,
+                                                 u32 instances, const ReplayConstants *replay) {
+  using namespace ::pgr3::draw_batch;
+  Add(kFastDraws);
+  Pgr3LastCall &l = g_pgr3_last_call;
+  const u32 ib = call.indexed ? device.U32(d3d::kDeviceOffsetIndexBuffer) : 0u;
+  const int64_t base = call.indexed ? int64_t(call.base_vertex) : 0;
+  const u32 start = call.indexed ? call.start_index : call.start_vertex;
+  const bool list = call.primitive == kTriangleList || call.primitive == kLineList || call.primitive == kPointList ||
+                    call.primitive == kRectangleList || call.primitive == kQuadList;
+  if (fields == 0) {
+    Add(kNoFields);
+    if (l.valid && list && instances == 1 && call.primitive == l.primitive && ib == l.ib && base == l.base &&
+        start == l.end && !call.up_vertices && !call.up_indices) {
+      Add(kMergeable);
+      if (replay && replay->vs_dirty && replay->ps_dirty && *replay->vs_dirty == 0 && *replay->ps_dirty == 0)
+        Add(kMergeableNoConst);
+    }
+  }
+  l.valid = true;
+  l.primitive = call.primitive;
+  l.ib = ib;
+  l.end = start + call.count;
+  l.base = base;
+}
+
 int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kFastDraw);  // blur-nx (2026-11-17)
   // It keeps what the persistent shared constants, the pushed constants and the chain's hints make possible.
@@ -12834,7 +12871,16 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       : pk && depth_only == pk->depth_only
           ? pk->texture_mask
           : (vs->entry ? vs->entry->textureFetchMask : 0) | (ps && ps->entry ? ps->entry->textureFetchMask : 0);
-  g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);  // kameo-nx (2026-11-03)
+  // kameo-nx (2026-11-03). pgr3-nx (2026-12-02, the per-draw batch's #49, pgr3_fetch3d_mask_once / A/B 412): FillTextures
+  // is the mask's only reader, so it is made just before this path's FillTextures calls (the draws whose texture inputs
+  // changed), not at every draw (a call and two shader records' lines). Off: here at every draw, as before.
+  const bool fetch3d_lazy = ::pgr3::draw_batch::On(::pgr3::draw_batch::kFetch3dOnce);
+  if (!fetch3d_lazy)
+    g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);
+  const auto fetch3d_for_fill = [&] {
+    if (fetch3d_lazy)
+      g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);
+  };
 
   // The texture fetches the draw binds, converted when something they come from changed (storage only: the mask's
   // slots are written).
@@ -12956,6 +13002,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   }
   // From here the draw is the fast path's: the state below is this draw's.
   ++g_trace_draws;
+  if (::pgr3::draw_batch::S().census) [[unlikely]]  // pgr3-nx (2026-12-02): #44's and #26's counts
+    Pgr3DrawCensus(device, call, fields, geometry.instance_count, replay);
   if (::renut::gpu::host_batch::CensusOn()) {  // blur-nx (2026-11-18, the census's #19): the draws with no field changed
     ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kFastDraws);
     if (!fields)
@@ -13004,6 +13052,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   } else if (textures_inputs) {
     bool all_memo = false;
     g_handover_targets = &targets;
+    fetch3d_for_fill();  // pgr3-nx (#49)
     FillTextures(device, texture_mask, sc, f.fx, &all_memo, fetches, nullptr);
     g_handover_targets = nullptr;
     f.textures_valid = all_memo;
@@ -13052,6 +13101,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       }
       bool all_memo = false;
       g_handover_targets = &targets;
+      fetch3d_for_fill();  // pgr3-nx (#49)
       FillTextures(device, texture_mask, sc, f.fx, &all_memo, fetches, nullptr);
       g_handover_targets = nullptr;
       f.textures_valid = false;  // headers taken again at the next change
@@ -13086,6 +13136,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
         }
         SharedConstants made{};
         g_handover_targets = &targets;
+        fetch3d_for_fill();  // pgr3-nx (#49)
         FillTextures(device, texture_mask, made, nullptr, nullptr, fetches, nullptr);
         g_handover_targets = nullptr;
         bool differ = false;

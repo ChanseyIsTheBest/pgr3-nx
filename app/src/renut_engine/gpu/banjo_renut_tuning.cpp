@@ -13,6 +13,7 @@
 #include "renut_engine/gpu/render/textures.h"  // blur-nx (2026-11-17, audit #4/#5): ResolveRemakeReport
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, audit #17-#22, #30)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
+#include "renut_engine/gpu/pgr3_draw_batch.h"  // pgr3-nx (2026-12-02, the per-draw batch)
 #include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
 #include "renut_engine/perf/frame_stats.h"  // blur-nx (2026-11-13): #37's census
 #include "renut_engine/gpu/render/graphics_options.h"  // banjo-nx (2026-10-28): dynamic resolution's ranges
@@ -1290,7 +1291,11 @@ const char *AbName(int target) {
   case 238: return "runs and resolves wake the render thread as draws do (blur_renut_wake_batch_all, #28)";
   case 239: return "eight viewports kept, not one (blur_renut_viewport_memo, #32)";
   case 240: return "the mesh objects' generation raised only by a whole copy's drop (blur_renut_mesh_gen_whole_only, #36)";
+  case 401: return "colour resolves into a cube face drawn into the face (pgr3_resolve_layer_draw)";  // pgr3-nx
   default: {
+    // pgr3-nx (2026-12-02): the per-draw batch's items (gpu/pgr3_draw_batch.h: 410 and up).
+    if (const char *pgr3_name = ::pgr3::draw_batch::AbName(target))
+      return pgr3_name;
     // sasrt-nx (2026-11-08): the GPU round's items (sasrt_gpu_round.h: 90 and up).
     const char *name = sasrt::gpu_round::AbName(target);
     return name ? name : "none";
@@ -1559,6 +1564,8 @@ void StatsGameFrame() {
     REXLOG_INFO("[renut] {}", st);
   if (const std::string hb = ::renut::gpu::host_batch::Report(since); !hb.empty())  // blur-nx (2026-11-18)
     REXLOG_INFO("[renut] {}", hb);
+  if (const std::string pb = ::pgr3::draw_batch::Report(since); !pb.empty())  // pgr3-nx (2026-12-02)
+    REXLOG_INFO("[renut] {}", pb);
   if (const std::string h50 = ::ssasr::host50::Report(since); !h50.empty())  // ssasr-nx (2026-11-26, batch 4)
     REXLOG_INFO("[renut] {}", h50);
   if (const std::string rc = ::renut::gpu::ReplayRepeatCensusReport(); !rc.empty())  // banjo-nx (2026-10-26)

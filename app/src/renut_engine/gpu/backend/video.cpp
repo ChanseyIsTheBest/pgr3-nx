@@ -5,6 +5,7 @@
  */
 #include "renut_engine/gpu/backend/video.h"
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
+#include "renut_engine/gpu/pgr3_draw_batch.h"  // pgr3-nx (2026-12-02): #11, the kick's list in the stage's stream
 
 #include <cstdio>
 #include <mutex>
@@ -888,6 +889,47 @@ void StageSubmitCall(const void *a) {
                                   args.signal ? signals : nullptr, args.signal ? 1 : 0, args.fence);
 }
 
+// pgr3-nx (2026-12-02, the per-draw batch's #11, pgr3_kick_in_stream / A/B 411): a kick's list ended by the command
+// stage (the proxy's end(), played in stream order after the list's last command) instead of by the render thread
+// after a drain, and submitted by the stage too (KickSubmitCall: the ring cleaner's ranges waited for first, as
+// StageSubmitCall does). The same lists, ended and submitted in the same order; the queue is fed by the stage alone
+// while it holds work (every direct submit of the render thread drains it first). Only where the present's own end and
+// submit go through the stage (StageSubmitOn's conditions: a stage list, the ring cleaner, no latency trim, whose kick
+// fences this path leaves out).
+bool KickInStreamOn(VideoState &s) {
+  return StageSubmitOn(s) && ::pgr3::draw_batch::On(::pgr3::draw_batch::kKickInStream);
+}
+struct KickSubmitArgs {
+  plume::RenderCommandQueue *queue;
+  const plume::RenderCommandList *list;
+  uint64_t ticket;  // the ring cleaner's, for the ranges the list wrote (0: none to wait for)
+};
+void KickSubmitCall(const void *a) {
+  KickSubmitArgs args;
+  std::memcpy(&args, a, sizeof(args));
+  if (args.ticket)
+    RingCleaner::Instance().Wait(args.ticket);
+  const plume::RenderCommandList *lists[] = {args.list};
+  args.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, nullptr);
+}
+// The pending list into the queue: through the stage when its end was the stage's, else by this thread (after a drain
+// when the end is the stage's but this half submits directly: an A/B switch between two kicks).
+void SubmitPendingKickLocked(VideoState &s, uint64_t ticket, plume::RenderCommandFence *fence) {
+  if (s.pending_staged && KickInStreamOn(s)) {
+    const KickSubmitArgs args{s.queue.get(), s.pending_list, UseRingCleaner() ? ticket : 0};
+    banjo::renut_gpu::record::StageCall(&KickSubmitCall, &args, sizeof(args));
+    return;
+  }
+  if (s.pending_staged)
+    banjo::renut_gpu::record::Drain();
+  if (UseRingCleaner())
+    RingCleaner::Instance().Wait(ticket);
+  else
+    s.uploads[s.frame].Publish();
+  const plume::RenderCommandList *lists[] = {s.pending_list};
+  s.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence);
+}
+
 // deadpool-nx (2026-11-17, its checkpoint 8c90b5ca): PublishAll.
 REXCVAR_DEFINE_BOOL(deadpool_publish_all_direct, true, "Banjo/Enhancements",
                     "deadpool-nx (exact): at a submit the upload ranges written since the last hand-off are cleaned by "
@@ -1134,6 +1176,7 @@ void SubmitAndWaitLocked(VideoState &s) {
   const plume::RenderCommandList *lists[] = {s.pending_list ? s.pending_list : current, current};
   const uint32_t count = s.pending_list ? 2 : 1;
   s.pending_list = nullptr;
+  s.pending_staged = false;  // pgr3-nx (#11): drained above, so its end (the stage's or this thread's) is made
   s.queue->executeCommandLists(lists, count, nullptr, 0, nullptr, 0, s.fences[cur].get());
   banjo::renut_gpu::NoteWorkloadSubmit();  // deadpool-nx (deadpool_switch_profiler_counters)
   {
@@ -1173,6 +1216,7 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
     args.fence = s.fences[cur].get();
     args.ticket = RingCleaner::Instance().Enqueue(std::move(ranges));
     s.pending_list = nullptr;
+    s.pending_staged = false;  // pgr3-nx (#11): the stage submits it, after its end, in stream order
     g_stage_submit[cur] = banjo::renut_gpu::record::StageCall(&StageSubmitCall, &args, sizeof(args));
     banjo::renut_gpu::record::Hand();
     s.list_open = false;
@@ -1196,6 +1240,7 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
     const plume::RenderCommandList *lists[] = {s.pending_list ? s.pending_list : current, current};
     const uint32_t count = s.pending_list ? 2 : 1;
     s.pending_list = nullptr;
+    s.pending_staged = false;  // pgr3-nx (#11): drained above
     plume::RenderCommandSemaphore *waits[] = {wait};
     plume::RenderCommandSemaphore *signals[] = {signal};
     s.queue->executeCommandLists(lists, count, wait ? waits : nullptr, wait ? 1 : 0,
@@ -1433,11 +1478,6 @@ void Video::KickLocked() {
   }
   // The list ended at the last kick: its memory is clean (its ranges were handed off then).
   if (s.pending_list) {
-    if (detail::UseRingCleaner())
-      detail::RingCleaner::Instance().Wait(s.pending_ticket);
-    else
-      s.uploads[cur].Publish();
-    const plume::RenderCommandList *lists[] = {s.pending_list};
     // banjo-nx (2026-10-20, banjo_deko3d_latency_trim): a fence for each kick submission, how far the GPU has got.
     plume::RenderCommandFence *fence = nullptr;
 #if defined(PLUME_DEKO3D)
@@ -1449,7 +1489,9 @@ void Video::KickLocked() {
       fence = f.get();
     }
 #endif
-    s.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence);
+    // pgr3-nx (2026-12-02, #11): the cleaner waited for and the list submitted here, or by the stage when it ended it.
+    detail::SubmitPendingKickLocked(s, s.pending_ticket, fence);
+    s.pending_staged = false;
     banjo::renut_gpu::NoteWorkloadSubmit();  // deadpool-nx (deadpool_switch_profiler_counters)
 #if defined(PLUME_DEKO3D)
     if (fence) {
@@ -1478,10 +1520,22 @@ void Video::KickLocked() {
       return;
   }
   detail::EndListTiming(s, false);
-  banjo::renut_gpu::record::Drain();
   plume::RenderCommandList *current = detail::SlotList(s, cur);
-  current->end();
+  // pgr3-nx (2026-12-02, the per-draw batch's #11, pgr3_kick_in_stream / A/B 411): the stage ends the list after its last
+  // command (the proxy's end()), and the chunk holding them is handed over now, while the stream's target is still this
+  // list (Wrap names the next one below); no drain. Off: the render thread waits for the stage and ends it itself.
+  const bool in_stream = detail::KickInStreamOn(s);
+  if (in_stream) {
+    s.command_list->end();
+    banjo::renut_gpu::record::Hand();
+    ::pgr3::draw_batch::Add(::pgr3::draw_batch::kKicksInStream);
+  } else {
+    banjo::renut_gpu::record::Drain();
+    current->end();
+    ::pgr3::draw_batch::Add(::pgr3::draw_batch::kKicksDrained);
+  }
   s.pending_list = current;
+  s.pending_staged = in_stream;
   s.pending_ticket = detail::UseRingCleaner() ? ticket : 0;
   ++s.kick_lists_used[cur];
   s.slot_list[cur] = next.get();
@@ -1497,20 +1551,17 @@ void Video::KickLocked() {
   // banjo-nx (2026-10-20, banjo_deko3d_eager_kicks): every list at its own kick, so the GPU works while the render
   // thread is still replaying the frame.
   if (((banjo::renut_gpu::LatencyTrimOn() && !detail::g_trim.sent[cur]) || eager) && s.pending_list) {
-    if (detail::UseRingCleaner())
-      detail::RingCleaner::Instance().Wait(s.pending_ticket);
-    else
-      s.uploads[cur].Publish();
     detail::LatencyTrim &t = detail::g_trim;
     plume::RenderCommandFence *fence = nullptr;
-    if (t.kick_submits[cur] < VideoState::kKickLists) {
+    // pgr3-nx (2026-12-02, #11): no fence for a list the stage submits (its copy would be taken before the stage's submit;
+    // only the latency trim reads them, and the stage's path is never taken with it on).
+    if (!s.pending_staged && t.kick_submits[cur] < VideoState::kKickLists) {
       std::unique_ptr<plume::RenderCommandFence> &f = t.kick_fences[cur][t.kick_submits[cur]];
       if (!f)
         f = s.device->createCommandFence();
       fence = f.get();
     }
-    const plume::RenderCommandList *lists[] = {s.pending_list};
-    s.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence);
+    detail::SubmitPendingKickLocked(s, s.pending_ticket, fence);  // pgr3-nx (2026-12-02, #11)
     banjo::renut_gpu::NoteWorkloadSubmit();  // deadpool-nx (deadpool_switch_profiler_counters)
     if (fence) {
       t.last_kick[cur] = plume::Deko3DCopyFence(fence);
@@ -1518,6 +1569,7 @@ void Video::KickLocked() {
     }
     detail::FirstGpuWorkLocked(cur);
     s.pending_list = nullptr;
+    s.pending_staged = false;
     banjo::renut_gpu::CountKickSubmit(0);
   }
 #endif

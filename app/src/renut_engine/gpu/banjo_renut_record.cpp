@@ -28,6 +28,7 @@
 #include "renut_engine/gpu/backend/backend.h"
 #include "renut_engine/gpu/backend/render_thread.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
+#include "renut_engine/gpu/pgr3_draw_batch.h"  // pgr3-nx (2026-12-02): #64, the stage's priority
 
 REXCVAR_DEFINE_BOOL(banjo_renut_record_worker, true, "Banjo/Enhancements",
                     "Renut's renderer (package 28b): its command recording split across two threads, as banjo-nx's "
@@ -237,6 +238,27 @@ thread_local bool t_recording_thread = false;  // the render thread, once it has
 
 void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end);
 
+// pgr3-nx (2026-12-02, the per-draw batch's #64, pgr3_stage_priority / A/B 410): the stage's priority on core 3 as the
+// key and the A/B half say: above the game's Audio Worker (0x2B there) or banjo_deko3d_command_stage_priority (0x2E,
+// below it). The render thread waits for the stage at every kick and present (the London race: 532 ms in 10 s) while the
+// Audio Worker, at 34 % of core 3, outranked it. The system call only when the answer changes ('applied': the
+// thread's own).
+void FollowStagePriority(int &applied) {
+#if REX_PLATFORM_SWITCH
+  static const int base = REXCVAR_GET(banjo_deko3d_command_stage_priority);
+  const int want = ::pgr3::draw_batch::OnAnyThread(::pgr3::draw_batch::kStagePriority)
+                       ? ::pgr3::draw_batch::S().stage_priority
+                       : base;
+  if (want == applied)
+    return;
+  applied = want;
+  if (RexSwitchSetCurrentThreadPriorityOk(want))
+    ::pgr3::draw_batch::Add(::pgr3::draw_batch::kStagePrioritySet);
+#else
+  (void)applied;
+#endif
+}
+
 void Worker() {
 #if REX_PLATFORM_SWITCH
   if (g_deko3d_stage) {
@@ -264,9 +286,12 @@ void Worker() {
   static const int poll_us = REXCVAR_GET(banjo_deko3d_command_stage_poll_us);
   static const bool notify_waiters_only = REXCVAR_GET(banjo_deko3d_command_stage_notify_waiters);
   int cores_applied = g_deko3d_stage ? 1 : 0;  // (moved to core 3 above; the record worker on Vulkan: not followed)
+  int priority_applied = REXCVAR_GET(banjo_deko3d_command_stage_priority);  // pgr3-nx (2026-12-02, #64)
   for (;;) {
-    if (g_deko3d_stage)
+    if (g_deko3d_stage) {
       FollowStageCores(cores_applied);  // banjo-nx (2026-11-22, A/B 189)
+      FollowStagePriority(priority_applied);  // pgr3-nx (2026-12-02, #64, A/B 410)
+    }
     Chunk *c = nullptr;
     {
       std::unique_lock lock(g_mutex);

@@ -1,0 +1,159 @@
+# The per-draw batch (2026-12-02)
+
+The user: "try and implement all the ideas in one big batch and try and A/B as many as possible in a single race",
+"get rid of the turned off logging ideas", "if you drop an idea come up with a replacement idea for the batch".
+
+## What the render thread's time is (before the batch)
+
+The London race (play_20261202b, 8 reports with CPU total at least 150 %), the render thread's sampled stacks grouped
+by the function their first frame calls (`tools/pgr3_profile_callers.py --sites`, the callees named with
+`tools/pgr3_call_targets.py`). Shares of the thread's stacked samples, callees included:
+
+| Where | Share |
+|---|---|
+| `FastDrawLocked`'s own body (no address in it above 2 % of its samples: diffuse) | 27.7 % |
+| `WholeGeometryTry` (+ `PrepareGeometry` 0.7) | 8.8 % |
+| `render_thread::Run` waiting for work (`RexSwitchWaitIfEqual`) | 7.5 % |
+| `PushFloatConstants` (vertex 6.4, pixel 0.7) | 7.1 % |
+| `FillTextures` | 5.6 % |
+| `CapturePool::Give` (from `RunCaptureItem`) | 3.7 % |
+| `ConvertVertices` (from `FlushVertexFillsLocked`) and its `ExpandElement<2>` | 3.0 + 3.1 % |
+| `DeviceForDraw` (the delta's chunks into the device image) | 3.0 % |
+| `PushSharedConstants` | 2.0 % |
+| `BindTargets` 1.4, `BindWholeStreams` 1.2, `BindStreams` 1.1, `UploadVertexFetchData` 0.9, `TextureMemoSlot` 0.7, `RenderStateIdLocked` 0.6, `ComputeViewport` 0.5, `DescribeBoundFetches` 0.4, `SetUserClipPlane` 0.3, `SetViewport` 0.3 | |
+
+And the frame-level waits: the render thread drains the command stage at each kick (532 ms in 10 s: 2.6 ms a
+frame), while the stage sits below the game's Audio Worker on core 3 (priority 0x2E against 0x2B).
+
+The NRO has no line tables, so the fast path's own 27.7 % has no line profile; it is many small costs.
+
+## Batch 1: in the build (A/B 410 + item; `gpu/pgr3_draw_batch.h`)
+
+| A/B | Idea | Key (default) | What |
+|---|---|---|---|
+| 410 | #64 | `pgr3_stage_priority` (0x2A) | The deko3d command stage above the Audio Worker on core 3; the off half at banjo_deko3d_command_stage_priority (0x2E). Scheduling only |
+| 411 | #11 | `pgr3_kick_in_stream` (true) | At a kick the list is ended and submitted by the stage in stream order (as the present's own stage submit), no render-thread drain. The same lists and order |
+| 412 | #49 | `pgr3_fetch3d_mask_once` (true) | The tfetch3D mask made only right before the fast path's FillTextures calls (its only reader), not at every draw |
+| census | #26, #44 | `pgr3_draw_census` (false) | Fast draws with no field changed (#44's express path's share), those continuing the draw before's range with the same list primitive, index buffer and base (#26's merges), and with no constant written |
+
+The console run measures these with 28 of the renderer's existing per-draw switches (their off halves say what each
+saves PGR3), two that are off by default (host packets 65, texture slot skip 53: slower on banjo-nx's console; on for
+the run) and a do-nothing control (1): `tools/make_batch_ab_toml.py`, Tokyo's start grid.
+
+## Results: con63_batch1 (2026-12-02, Tokyo's start grid, 1,300 s, 34 targets, 4 s halves)
+
+The car standing on the grid: 3,388 draws a frame, the render thread 45.9 ms a frame (21.6 fps), GPU 25.1 ms. Four
+whole rotations (272 s each) on the grid; `tools/pgr3_ab_sum.py out/console_runs/con63_batch1/renut_085.log`. The
+control (target 1, a key that does nothing on the Switch) moved +0.19 % (2 windows of 4 lower): the noise is about
+0.2-0.3 %. Each row is the item on against off; negative render time is the item saving.
+
+| A/B | Item | Render thread | fps | On lower | Verdict |
+|---|---|---|---|---|---|
+| 172 | the fast path's spec answers kept | -5.5 % | +5.9 % | 4/4 | keep (large) |
+| 28 | render-state numbers by content | -5.2 % | +5.5 % | 4/4 | keep (large) |
+| 32 | texture memo refreshed by the frame's check | -4.0 % | +4.1 % | 4/4 | keep |
+| 186 | the stage polls, never woken | -3.8 % | +3.6 % | 5/5 | keep |
+| 71 | stream cache entries at the second sighting | -1.4 % | +1.4 % | 4/4 | keep |
+| **411** | **#11: kick lists ended in the stage's stream** | **-0.9 %** | **+1.4 %** | **4/4** | **keep (new)** |
+| 31 | no texture refill for draws sampling nothing | -0.7 % | +0.7 % | 4/4 | keep |
+| 72, 62, 38, 412, 37, 42, 187, 177, 36, 63 | | -0.5 to 0.0 % | | | neutral to small |
+| 65 (on for the run), 239, 39, 41, 84, 53 (on for the run), 81, 30, 410 | | 0.0 to +0.2 % | | | neutral (65 and 53 stay off) |
+| 401 | cube face resolves drawn | +0.3 % | -0.4 % | 0/4 | keep: GPU -1.8 % |
+| 237, 240, 235 | | +0.2 to +0.4 % | | 0-2/4 | slight cost, near the noise |
+| **232** | **blur_renut_whole_repeat** | **+0.9 %** | **-0.9 %** | **0/4** | **costs PGR3: off** |
+| **82** | **banjo_renut_small_captures** | **+1.7 %** | **-1.7 %** | **0/4** | **costs PGR3: off** |
+| **178** | **the fast path's texture slot and pipeline entry prefetches** | **+2.4 %** | **-2.1 %** | **0/5** | **costs PGR3: off** |
+
+What the census said (pgr3_draw_census, the grid): 35.9 % of the fast draws change no device field since the draw
+before (#44's express path would serve a third of the draws); none continues the draw before's index range with the
+same primitive, buffer and base (#26: no merges to make here). With 411 the render thread no longer drains at the
+kick (427 drains a 10 s before, con34; 216 now), but one drain a frame is left: "drains before an object went" (an
+object destroyed every frame while the stage holds work), which now waits for the whole backlog, so the time waiting
+stayed at ~85 ms a 10 s on this grid. That drain is the next item (#116 below).
+
+410 (the stage above the Audio Worker) is neutral standing on the grid (the Audio Worker is light there); it is worth
+measuring again in a race. The native inflate: the loader threads now run the host's zlib, at about the same share in
+Tokyo's load window as con34's (4.4-4.5 % of a core each, the card the limit there); the Main XThread's streaming calls
+still run the game's copy (8 % of a core in the load window): a native for a stream in progress is #117.
+
+| # | Idea (new, from this run) |
+|---|---|
+| 116 | The object destroyed every frame while the stage holds work (one drain a frame, "drains before an object went"): found and retired with its frame slot (DrainSlot), so the render thread never waits for the stage's backlog |
+| 117 | The inflate native for a stream in progress (the Main XThread's streaming loads, sub_821A0548's Z_FULL_FLUSH calls): a host z_stream kept per guest state, the guest's state marked as the host's while it runs, its fields written at each return as 1.2.1 writes them |
+| 118 | #44's express path: 35.9 % of the fast draws change no field: a path that skips every field test for them |
+
+## Every idea of the three tables
+
+**In the base already** (found in the code; dropped, a replacement below): #3 (the shared block is pushed by its
+marked lines: no upload to de-duplicate), #8 and #9 (store cards prove 380,000 copies a 10 s; written pages rehashed
+alone, pgr3_renut_page_hashes), #12 (SetVertexBuffer skips a bound view), #13 (blur_renut_viewport_memo), #14
+(CopyAndSwapGroup's NEON swap; the stage's swap, A/B 184), #17 (captures given back 32 at a time), #18 (deltas
+narrowed to the read bytes), #21 (round 4's prefetches), #31 (the capture pool), #33 (the next capture prefetched at its
+queueing), #35 (g_draw_sc_track), #36 (the latched Config), #37 (whole index copies cached), #41 (push constants), #46
+(texture store cards: 101,127 checks proven a 10 s), #47 (the deltas' dirty groups), #48 (deferred narrow), #50 (the
+shaders looked up at changes only), #51 (setPipeline only for another pipeline), #55 (deko3d's pipeline holds the
+vertex state), #56 and #57 (SetViewport and SetIndexBuffer skip bound values), #60 (whole captures read in place),
+#61 (SameBytes, NeonCompareOn), #65 (the setters' touch compare, A/B 26), #66 (delta masks, A/B 81), #71 (SpecKeep:
+619,945 of 660,945 kept), #72 (the draw's texture mask kept), #73 (the bound framebuffer kept, plume's framebuffer
+objects), #74 (the shaders' constant summaries).
+
+**Dropped for another reason** (a replacement below): #70 (the user: no logging ideas), #2 (pushing only the read
+registers splits the runs into more pushes), #20 (applying a delta is the draw's own data), #23 (0 textures released
+under the reserve in the London race now), #32 (few atomics left on the path), #40 (2,914 image-table updates a 10 s),
+#53 (the two stages' constants are two buffers), #67 (6,335 literal pushes a 10 s), #69 (banjo-nx measured cached
+upload memory twice as fast to write: 5,251 against 2,506 MB/s).
+
+**Not per-draw, each a task of its own**: #22 (hand-native the game's D3D calls, the game thread), #24 (the reflection
+cube's faces, GPU), #45 (hot/cold placement: build-level, an ABBA of two builds), #54 (bindless textures), #59 (GPU
+barriers), #63 (more audio natives, core 3), #68 (raw vertex data swapped in the shaders: a shader package).
+
+**Batch 2 (next build)**: #1, #4, #5, #6, #7, #10, #15, #16, #19, #26 and #44 (after this run's census), #27, #28, #29,
+#30, #34, #38, #39, #42, #43, #52, #58, #62, #75, and the replacements.
+
+## Replacements (#76 on), each aimed at a measured cost
+
+| # | Replaces | Idea | The cost it aims at |
+|---|---|---|---|
+| 76 | #12 | BindWholeStreams returns at once when the layout, the copies, the base and the zero-stride mask are the draw before's (one compare, not a loop of per-stream compares) | BindWholeStreams 1.2 % |
+| 77 | #56 | The same for BindStreams' range draws (the range copies' references and offsets) | BindStreams 1.1 % |
+| 78 | #57 | PushSharedConstants returns before its line walk when no line was marked since the last push | PushSharedConstants 2.0 % |
+| 79 | #13 | ComputeViewport's answer kept by the viewport packet's words alone (the targets' scale and size as a second key), not dropped at every target change | ComputeViewport 0.5 % |
+| 80 | #17 | CapturePool::Give from the render thread: a captured-bytes count the game thread wrote at the capture (its lines hot there), no capacity reads at the give-back; the batch handed back without per-capture work under the lock | Give 3.7 % |
+| 81 | #20 | DeviceForDraw in two passes: every destination line of the delta's chunks prefetched for writing, then the copies | DeviceForDraw 3.0 % |
+| 82 | #8 | Dynamic vertex streams ("written lately", 82,584 range draws a 10 s): a range that lies inside an earlier fill of the same kick (the same buffer, layout and byte order) is bound into that fill at its offset instead of converted again; both read the guest bytes at the kick's flush, as today. (The same range twice in a kick is reused already: FindQueuedStream, banjo_renut_kick_reuse.) A census of such sub-ranges first | ConvertVertices + ExpandElement 6.1 % |
+| 83 | #9 | ExpandElement's identity-swizzle loops two vertices at a time with NEON stores (no 6-float temporary a vertex) | ExpandElement 3.1 % |
+| 84 | #14 | PushFloatConstants: a group pushed at every draw of a shader for 8 draws running is pushed without the compare (the compare's 2 x 64 bytes and branch) until it is found equal once | PushFloatConstants 7.1 % (with #1) |
+| 85 | #18 | The pixel shader's PushFloatConstants call skipped when the pixel shader, its literals and the dirty groups say nothing is to push (today it is called and decides inside) | the pixel push's 0.7 % |
+| 86 | #21 | FillTextures: the slots' memo entries looked up through the slot's last answer's pointer first (one compare of the fetch words), the memo hash only on a mismatch | FillTextures 5.6 %, TextureMemoSlot 0.7 % |
+| 87 | #31 | RenderStateIdLocked: a four-entry table of the last render-state contents (80 bytes compared with NEON) in front of the content hash | RenderStateIdLocked 0.6 % |
+| 88 | #33 | The next queued draw's device delta chunks prefetched while this draw's FastDrawLocked runs (the queue's next item is known) | DeviceForDraw's misses |
+| 89 | #35 | SetUserClipPlane not called when the control packet's chunk and the clip planes' chunk are unchanged since the draw before (the chain's fields) | SetUserClipPlane 0.3 % |
+| 90 | #36 | The gpu_profile::Timed() and DiagGpuShadersOn() tests in the bind test read once a frame (they force BindTargets at every draw when the GPU profile is on) | BindTargets 1.4 % with the profile on |
+| 91 | #37 | Quad-list draws on the whole-buffer path: their triangle indices made once per index buffer copy and kept (8,590 quad-list draws a 10 s take ranges) | the range path's conversions |
+| 92 | #41 | The memexport buffer's bind and address skipped when it is the bound one (two calls a draw today) | per draw |
+| 93 | #46 | WholeGeometryTry: the index buffer header's three words kept with the draw before's answer when the device's index buffer word is unchanged (no guest header read) | WholeGeometryTry 8.8 % |
+| 94 | #47 | MeshProbeMake: the probe's stream words read once into the key, not again for the hit's compare | WholeGeometryTry |
+| 95 | #48 | UploadVertexFetchData: the fetch data kept across draws when the fetch constants' words are the same (today only with the same chunk and kick) | UploadVertexFetchData 0.9 % |
+| 96 | #50 | The render thread's queue items for draws carry the capture's device pointer and kind, so RunCaptureItem reads no capture line before DeviceForDraw | RunCaptureItem's misses |
+| 97 | #51 | The stage: consecutive PushUniform commands for the same buffer merged into one when their ranges touch (the vertex push's runs) | the stage's 33 % of core 3 |
+| 98 | #53 | The stage: a draw's bind-and-draw commands as one packet command (pipeline, buffers, textures, push constants, draw), one header and one dispatch | the stage, 5.9 commands a draw |
+| 99 | #55 | The stage polls every 200 us; with 411 it runs behind the render thread through the frame: poll 100 us in a frame's last kick list | the present's wait for the stage |
+| 100 | #60 | The capture's chunk mask walked with NEON (four 32-bit words at a time) in DeviceForDraw | DeviceForDraw |
+| 101 | #61 | FastDrawLocked's FastState fields the steady draw reads moved into its first two cache lines | the fast path's diffuse 27.7 % |
+| 102 | #65 | The rarely taken fast-path branches (verify, export reads, host packets, point sprites, the diagnostics) moved out of line into cold functions, so the common path is shorter | the fast path's 27.7 % (instruction cache) |
+| 103 | #66 | The game thread's CaptureDelta: the delta's chunks copied with one NEON loop over the chunk mask (no per-chunk call) | the game thread's CaptureDelta |
+| 104 | #67 | Shaders whose literal registers are all the device's own values never push literals | literal pushes |
+| 105 | #69 | The upload ring's cleaning for ranges the stage reads soon done by the stage thread after its submit (off the render thread: 27 ranges a 10 s there) | the ring's 1,024 MB cleaned a 10 s |
+| 106 | #70 | The render thread's idle wait (7.5 % of its samples) turned into the warm helper's time: while it waits, the next capture's lines and its shaders' entries prefetched | the queue wait |
+| 107 | #71 | The fast pipeline cache's index hashed from the content number and the entries once per state change, kept for the draws after | the key test |
+| 108 | #72 | The draw's texture fetch words compared as one 192-byte block (NEON) against the draw before's to decide textures_inputs, before the per-field tests | FillTextures' decisions |
+| 109 | #73 | DescribeBoundFetches skipped when the fetch, vertex-fetch, streams and declaration fields are unchanged and the shaders and call kind are the draw before's | DescribeBoundFetches 0.4 % |
+| 110 | #74 | The fast path's ++counters (g_trace_draws, the whole and range counts, the kind counts) kept in one struct on one line | the fast path's stores |
+| 111 | #2 | A frame's last kick list submitted by the stage as soon as its end is played (with 411 the present no longer waits for the stage's whole backlog) | the present's wait |
+| 112 | #23 | Textures that a frame's draws sample for the first time prefetched at the frame's start from the last frame's list | FillTextures' first-use misses |
+| 113 | #32 | The render thread's draw counters for the A/B halves (g_ab_draws) kept in a register-friendly local and added once a frame | per draw |
+| 114 | #40 | The stage's chunk publish at 384 commands (kPublishCommands) tuned to the frame: fewer, larger hand-overs when the stage is behind | the stage's wakes |
+| 115 | #3 | The shared block's lines marked by a 64-bit mask compare of the old and new block per draw (one NEON pass) instead of SetShared's per-field compares | the fast path's SetShared calls |
+
+The replacements go into batch 2 after this run, by their measured shares; each is checked against the code first
+(several ideas of the first three tables turned out to be there already).

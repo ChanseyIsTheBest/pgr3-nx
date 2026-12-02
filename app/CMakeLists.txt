@@ -226,6 +226,7 @@ set(RENUT_SOURCES
     src/shader_prep_screen.cpp  # S4ep2-XBLA-nx: the "Preparing shaders" screen (s4ep2_prepare_shaders_list)
     src/blur_small_alloc.cpp  # blur-nx (2026-11-17, #220; port 151): small C++ allocations per thread (Switch; 32 MB)
     src/pgr3_inflate.cpp  # pgr3-nx (2026-12-02): the zlib inflate native's host side (cpu/hot/pgr3_hand_inflate.h)
+    src/renut_engine/gpu/pgr3_draw_batch.cpp  # pgr3-nx (2026-12-02): the per-draw batch's keys, A/B 410-, census
     # katamari-nx (2026-10-31): DLC packages in the "dlc" folder next to the NRO installed at start (reNut upstream's).
     src/renut_engine/dlc_install.cpp
 	src/renut_engine/FPS.cpp
