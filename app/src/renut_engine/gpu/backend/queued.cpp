@@ -257,6 +257,9 @@ bool DeltasVerifyOn();
 
 // ssasr-nx (2026-11-27, the malloc census): captures made new (none in the pool) and deleted at a give (the pool full).
 std::atomic<uint64_t> g_pool_new{0}, g_pool_deleted{0};
+// pgr3-nx (2026-12-03): set by the ring cleaner thread at its first AbsorbReturnedCapturesOnCleaner (it sorts the
+// render thread's returned capture batches from then on: CapturePool::CleanerSortsReturned).
+std::atomic<bool> g_cleaner_absorbs{false};
 class CapturePool {
 public:
   // bangaio-nx (2026-10-29): room for the most the pool keeps, so that no push under the lock reallocates.
@@ -284,7 +287,7 @@ public:
       DrawCapture *capture = nullptr;
       {
         std::lock_guard lock(mutex_);
-        AbsorbReturnedLocked(doomed);  // pgr3-nx (2026-12-02, #80)
+        AbsorbIfDryLocked(big_.empty() && free_.empty(), doomed);  // pgr3-nx (#80; 2026-12-03: only when dry)
         if (!big_.empty()) {
           if (need != BigNeed::kAny) {
             const size_t last = big_.size() - 1;
@@ -338,7 +341,7 @@ public:
       if (taken.empty()) {
         std::vector<DrawCapture *> doomed;  // pgr3-nx (#80)
         std::unique_lock lock(mutex_);
-        AbsorbReturnedLocked(doomed);  // pgr3-nx (2026-12-02, #80)
+        AbsorbIfDryLocked(free_.empty() && big_.empty(), doomed);  // pgr3-nx (#80; 2026-12-03: only when dry)
         if (!doomed.empty()) [[unlikely]] {  // (deleted with the lock let go: the frees take the malloc lock)
           lock.unlock();
           DeleteDoomed(doomed);
@@ -379,7 +382,7 @@ public:
       DrawCapture *capture = nullptr;
       {
         std::lock_guard lock(mutex_);
-        AbsorbReturnedLocked(doomed);  // pgr3-nx (2026-12-02, #80)
+        AbsorbIfDryLocked(free_.empty(), doomed);  // pgr3-nx (#80; 2026-12-03: only when dry)
         if (!free_.empty()) {
           capture = free_.back();
           free_.pop_back();
@@ -446,6 +449,7 @@ public:
           else
             returned_.insert(returned_.end(), given.begin(), given.end());
           given.clear();
+          returned_pending_.store(true, std::memory_order_relaxed);  // pgr3-nx (2026-12-03): for the ring cleaner
           return;
         }
         for (DrawCapture *c : given)
@@ -502,7 +506,12 @@ private:
   // pgr3-nx (2026-12-02, #80, pgr3_capture_give_deferred): the render thread's batches handed back as they are (under
   // mutex_), sized and sorted into the lists by the next taking thread; those the pool does not keep go to 'doomed',
   // which the caller deletes once the lock is let go (the frees take the malloc lock).
+  // pgr3-nx (2026-12-03, the user: "Move the sorting to the ring cleaner thread instead"): the sorting is the ring cleaner
+  // thread's (AbsorbReturned, after each of its jobs: several a frame), not the game thread's. A taking thread sorts them
+  // itself only when the list it takes from is empty (AbsorbIfDryLocked), and always when the ring cleaner is not running
+  // (the pool's batches would otherwise wait for the next dry list).
   std::vector<DrawCapture *> returned_;
+  std::atomic<bool> returned_pending_{false};
   void AbsorbReturnedLocked(std::vector<DrawCapture *> &doomed) {
     if (returned_.empty()) [[likely]]
       return;
@@ -513,7 +522,44 @@ private:
         doomed.push_back(c);
     }
     returned_.clear();
+    returned_pending_.store(false, std::memory_order_relaxed);
   }
+  // A taking thread's: the returned batches sorted here only when the lists it takes from are empty ('dry') or nothing
+  // else sorts them.
+  void AbsorbIfDryLocked(bool dry, std::vector<DrawCapture *> &doomed) {
+    if (dry || !CleanerSortsReturned())
+      AbsorbReturnedLocked(doomed);
+  }
+  static bool CleanerSortsReturned();  // below the class: the ring cleaner runs and takes them (CapturesToCleaner)
+
+public:
+  // The ring cleaner thread's: the returned batches taken under the lock, their captures' sizes read with it let go (the
+  // lines of 32-capture batches the render thread wrote: the misses), filed under it again, and those the pool does not
+  // keep deleted with it let go (the frees take the malloc lock).
+  void AbsorbReturned() {
+    if (!returned_pending_.load(std::memory_order_relaxed))
+      return;
+    std::vector<DrawCapture *> batch, doomed;
+    {
+      std::lock_guard lock(mutex_);
+      batch.swap(returned_);
+      returned_pending_.store(false, std::memory_order_relaxed);
+    }
+    if (batch.empty())
+      return;
+    for (DrawCapture *c : batch)
+      c->held = HeldBytes(*c);
+    const bool small = SmallCapturesOn();
+    {
+      std::lock_guard lock(mutex_);
+      for (DrawCapture *c : batch)
+        if (!KeepLocked(c, small))
+          doomed.push_back(c);
+    }
+    DeleteDoomed(doomed);
+  }
+
+private:
   static void DeleteDoomed(std::vector<DrawCapture *> &doomed) {
     for (DrawCapture *c : doomed) {
       g_pool_deleted.fetch_add(1, std::memory_order_relaxed);  // ssasr-nx (the malloc census)
@@ -577,6 +623,7 @@ private:
   std::vector<DrawCapture *> render_given_;  // banjo-nx (from sa2-nx): the render thread's
 };
 CapturePool g_capture_pool;
+bool CapturePool::CleanerSortsReturned() { return g_cleaner_absorbs.load(std::memory_order_relaxed); }
 
 // ssasr-nx (2026-11-27, the malloc follow-up: _malloc_r 0.26 ms a frame of the game thread with the submit worker on,
 // 0.20 before it): at each place the game thread writes a capture's buffer, how often the buffer had to grow (a malloc,
@@ -1184,6 +1231,18 @@ const u8 *DeviceForDraw(const DrawCapture &capture) {
     const bool delta_copies = rc.delta_copies;
     DeltaHeader h;
     std::memcpy(&h, from, sizeof(h));
+    // pgr3-nx (2026-12-03, #167, pgr3_delta_lines_prefetch / A/B 442): the delta's lines after the six the ring's
+    // prefetch asked for (the item before), all asked for now: the copies below read them in order, each a miss of its
+    // own (con73: the constant groups' copy and the chunks' copy, 1.5 % of the render thread). Prefetches only.
+    // (The vector only grows: its size is not the delta's. The header's units bound it: a chunk is at most one unit.)
+    if (::pgr3::draw_batch::On(::pgr3::draw_batch::kDeltaLines)) {
+      const u8 *const base = capture.state.data();
+      const u32 units = u32(std::popcount(h.chunks[0]) + std::popcount(h.chunks[1]) + std::popcount(h.vs) +
+                            std::popcount(h.ps));
+      const size_t size = std::min(capture.state.size(), sizeof(h) + size_t(units) * kDeltaUnitBytes);
+      for (size_t at = 384; at < size; at += 64)
+        __builtin_prefetch(base + at);
+    }
     from += sizeof(h);
     const uint64_t seq = NextChainSeq();
     const bool consecutive = seq == g_chain_seq + 1;  // banjo-nx: no replayed draw in between
@@ -3068,6 +3127,14 @@ void QueueResolve(u32 device_va, u32 flags, const ClearRect *source_rect, u32 de
     SetReplayStackHeaders(nullptr);
     g_capture_pool.Give(args, true);
   });
+}
+
+// pgr3-nx (2026-12-03, the user: "Move the sorting to the ring cleaner thread instead"): the ring cleaner thread's, after
+// each of its jobs (backend/video.cpp RingCleaner::Run): the render thread's returned capture batches sized and filed
+// into the pool there, not on the game thread (CapturePool::AbsorbReturned).
+void AbsorbReturnedCapturesOnCleaner() {
+  g_cleaner_absorbs.store(true, std::memory_order_relaxed);
+  g_capture_pool.AbsorbReturned();
 }
 
 } // namespace renut::gpu

@@ -2220,11 +2220,8 @@ void EvictColdTexturesLocked(uint64_t reserve) {
 
 } // namespace
 
-uint64_t g_texture_frame = 1;  // banjo-nx (2026-10-19): g_frame, read inline by TextureFrameLocked
+// (g_texture_frame, g_texture_epoch, g_layout_epoch, g_depth_epoch, g_texture_bind_gen: render/hot_epochs.h, pgr3-nx #179)
 
-uint64_t g_texture_epoch = 1;  // banjo-nx (2026-10-19, CPU proposal 2)
-uint64_t g_layout_epoch = 1;   // banjo-nx (2026-10-26): see textures.h
-uint64_t g_depth_epoch = 1;    // banjo-nx (2026-10-19, render-thread proposal 3)
 
 void AdvanceTextureFrameLocked() {
   ++g_frame;
@@ -2795,7 +2792,6 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
 }
 
 uint32_t g_texture_page_epochs[kTextureEpochBuckets] = {};  // banjo-nx (2026-10-27): textures.h
-uint64_t g_texture_bind_gen = 1;  // banjo-nx (2026-10-27, Phase A): textures.h
 uint32_t g_texture_va_epochs[kTextureEpochBuckets] = {};
 alignas(64) uint32_t g_texture_epoch_groups[kTextureEpochBuckets >> kTextureEpochGroupShift] = {};  // pgr3-nx (#135)
 

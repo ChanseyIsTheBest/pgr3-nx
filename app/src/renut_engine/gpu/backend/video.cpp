@@ -878,6 +878,11 @@ private:
       RunJobLocked(job, lock, 1);
       working_ = 0;
       done_cv_.notify_all();
+      // pgr3-nx (2026-12-03, #80's sorting here): the render thread's returned capture batches sized and filed into the
+      // pool (render/queued.cpp), with this queue's lock let go (a submit's Wait never runs this part).
+      lock.unlock();
+      AbsorbReturnedCapturesOnCleaner();
+      lock.lock();
     }
   }
 

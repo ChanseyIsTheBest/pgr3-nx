@@ -515,6 +515,18 @@ void RunRing() {
     const bool item_prefetch = prefetch && !::pgr3::draw_batch::On(::pgr3::draw_batch::kRingPrefetchOff);
     const bool next_item = ::pgr3::draw_batch::S().on[::pgr3::draw_batch::kNextGeometryPrefetch];  // #121's reader
     const bool prefetch_l2 = ::pgr3::draw_batch::On(::pgr3::draw_batch::kRingPrefetchL2);  // #144 (A/B 430)
+    // pgr3-nx (2026-12-03, #168, pgr3_ring_release_batched / A/B 443): the slots run here freed eight at a time, after
+    // one release fence, by relaxed stores of their sequences (the same order: a pusher that finds a slot free finds the
+    // item's reads and the clearing store before it), and the rest at the run's end. A store-release an item held the
+    // thread until the draw's stores were ordered (con73: 0.6 % of the render thread on it). A pusher waits for a slot
+    // only with the ring's 16,384 full, never for the at most seven held here while items are taken.
+    const bool release_batched = ::pgr3::draw_batch::On(::pgr3::draw_batch::kRingReleaseBatched);
+    uint64_t unreleased = pos;
+    const auto release_slots = [&unreleased](uint64_t to) {
+      std::atomic_thread_fence(std::memory_order_release);
+      for (; unreleased < to; ++unreleased)
+        g_ring[unreleased & (kRingSlots - 1)].seq.store(unreleased + kRingSlots, std::memory_order_relaxed);
+    };
     std::unique_lock<std::mutex> held(State().mutex, std::defer_lock);
     size_t held_items = 0;
     do {
@@ -553,7 +565,10 @@ void RunRing() {
         slot.item.plain = nullptr;
       else
         slot.item.work = nullptr;  // the closure's captures go now, as the batch's cleared vector freed them
-      slot.seq.store(pos + kRingSlots, std::memory_order_release);
+      if (!release_batched)
+        slot.seq.store(pos + kRingSlots, std::memory_order_release);
+      else if (pos + 1 - unreleased >= 8)  // pgr3-nx (#168)
+        release_slots(pos + 1);
       ++pos;
       g_dequeue.store(pos, std::memory_order_relaxed);
       ++n;
@@ -563,6 +578,8 @@ void RunRing() {
         item_start = end;
       }
     } while (n < kRingRun && RingReady(pos));
+    if (release_batched && unreleased != pos)  // pgr3-nx (#168): the run's last ones
+      release_slots(pos);
     if (held.owns_lock())  // pgr3-nx (#127): never held past the run
       held.unlock();
     if (batch_clock)

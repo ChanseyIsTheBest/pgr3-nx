@@ -24,6 +24,7 @@
 #include "renut_engine/gpu/render/format.h"
 #include "renut_engine/gpu/render/render_scale.h"
 #include "renut_engine/gpu/render/texture_layout.h"
+#include "renut_engine/gpu/render/hot_epochs.h"  // pgr3-nx (#179): the epochs below
 
 namespace renut::gpu {
 
@@ -226,7 +227,7 @@ constexpr uint32_t kMaxExtraLevels = 3;
 void AdvanceTextureFrameLocked();
 // banjo-nx (banjo_renut_diag_draw_log_s): the frame number AdvanceTextureFrameLocked counts.
 // banjo-nx (2026-10-19, render-thread proposal 22): inline (called per fetch slot).
-extern uint64_t g_texture_frame;
+// (g_texture_frame: render/hot_epochs.h, pgr3-nx #179)
 inline uint64_t TextureFrameLocked() { return g_texture_frame; }
 
 // D3D::UnlockResource: the CPU has written the resource at 'resource_va'. Any
@@ -279,7 +280,7 @@ extern uint32_t g_texture_va_epochs[kTextureEpochBuckets];
 inline u32 TextureEpochBucket(u32 key) { return (key * 0x9E3779B1u) >> 20; }
 // banjo-nx (2026-10-27, Phase A: texture objects): raised with every bucket either count raises, so an answer whose
 // epoch was checked at this generation still holds without reading the buckets (render/draw.cpp TextureObject).
-extern uint64_t g_texture_bind_gen;
+// (g_texture_bind_gen: render/hot_epochs.h, pgr3-nx #179)
 // pgr3-nx (2026-12-02, the per-draw batch's #135, pgr3_texture_epoch_groups / A/B 426): 64 counters, one for each run
 // of 64 buckets of either table, raised with every bucket of the run: while the counters of a binding's two buckets'
 // runs are the same, its buckets are (512 bytes that stay in the cache; the global generation above moves at every
@@ -312,16 +313,16 @@ inline uint64_t TextureBindingEpoch(u32 page, u32 va) {
 }
 // Bumped by everything BindTextureLocked reads besides its arguments and the guest header: a texture created, retired
 // or uploaded, a resolve destination set (every resolve), depth words copied or a view of them made.
-extern uint64_t g_texture_epoch;
+// (g_texture_epoch: render/hot_epochs.h, pgr3-nx #179)
 // banjo-nx (2026-10-26, the record-time draw path's round 4): raised by every layout change TransitionTextureLocked,
 // TransitionSurfaceLocked and TransitionDepthImageLocked make (render/textures.cpp, render/surfaces.cpp): while it, the
 // texture frame and epochs and the surface epoch stay the same, a bound texture's or target's layout is the one it was.
-extern uint64_t g_layout_epoch;
+// (g_layout_epoch: render/hot_epochs.h, pgr3-nx #179)
 // banjo-nx (2026-10-19, render-thread proposal 3): bumped by every depth resolve (GetDepthResolveTextureLocked).
 // g_texture_epoch is now bumped only by what changes a binding: a texture made or retired, a view or slot made, a
 // resolve destination or depth words entry that changes, depth words copied, a depth hand-over's state; no longer by
 // texture uploads (content) or by resolves into the destination already there.
-extern uint64_t g_depth_epoch;
+// (g_depth_epoch: render/hot_epochs.h, pgr3-nx #179)
 TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetch, BindEffects *fx = nullptr);
 
 // banjo-nx (2026-10-19, banjo_deko3d_depth_handover; render/draw.cpp): the slot a depth resolve destination is sampled

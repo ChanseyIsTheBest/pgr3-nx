@@ -46,6 +46,14 @@ enum Item : uint32_t {
   kTargetWordsExact,      // #154 (A/B 435): targets gathered again only when their words changed (pgr3_target_words_exact)
   kPushQuietSkip,         // #156 (A/B 436): a stage's constant push skipped when it would change nothing (pgr3_push_quiet_skip)
   kWholeHeldOnce,         // #160 (A/B 437): a whole range found written not walked again in the interval (pgr3_whole_held_once)
+  kKeySpecKept,           // #163 (A/B 438): the kept key's spec parts compared only after the answers were made again (pgr3_key_spec_kept)
+  kStencilNoted,          // #164 (A/B 439): a noted depth target's stencil mark not read and written again (pgr3_stencil_noted)
+  kEpochBucketPrefetch,   // #165 (A/B 440): FillTextures' first pass prefetches the slot's two epoch buckets (pgr3_epoch_bucket_prefetch)
+  kMeshHistory,           // #166 (A/B 441): the mesh object two probes on, from the last frame's order, prefetched (pgr3_mesh_history_prefetch)
+  kDeltaLines,            // #167 (A/B 442): DeviceForDraw asks for the delta's lines past the ring's six at once (pgr3_delta_lines_prefetch)
+  kRingReleaseBatched,    // #168 (A/B 443): the ring's slots freed eight at a time after one fence (pgr3_ring_release_batched)
+  kHeaderHistory,         // #172 (A/B 444): the texture headers two draws on, from the last frame's order, prefetched (pgr3_header_history_prefetch)
+  kStreamZva,             // #173 (A/B 445): the command stream's next lines taken as zeros (DC ZVA) before they are written (pgr3_stream_zva)
   kItemCount
 };
 // The port's own A/B numbers (256-511; 401 is pgr3_resolve_layer_draw's): 410 + the item.

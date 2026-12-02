@@ -361,6 +361,9 @@ inline VideoState &State() {
 // call (those are cleaned only once it is done). Returns its number for render_thread::NoteDeferredReads; 0 (nothing
 // queued: the caller runs it) without the ring cleaner.
 uint64_t QueueBackgroundReads(std::function<void()> &&work);
+// pgr3-nx (2026-12-03): render/backend queued.cpp: the render thread's returned capture batches sized and filed into the
+// capture pool; called by the ring cleaner's thread after each of its jobs.
+void AbsorbReturnedCapturesOnCleaner();
 
 class Video {
 public:

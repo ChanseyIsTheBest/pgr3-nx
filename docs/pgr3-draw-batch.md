@@ -167,6 +167,27 @@ thread without PGO + LTO")
 | 143 | - | The fast path's per-draw globals on lines it reads anyway: the A/B halves' draw count on FastState's first line (taken into g_ab_draws once a frame; `++g_ab_draws` was a line of its own, 0.4 %), the traced-frame and frame-diagnostic flags as one FastState byte (refreshed at their writes; two atomics' lines, 0.4 %), the tiles' count beside the replay's predication (a vector in .bss and a word in .data before, 0.3 %); the always-false g_dump_fetch test dropped from the path | always |
 | build | - | Two code-generation options for whole-run comparisons (no in-run A/B is possible): `PGR3_DRAW_OPT_LEVEL` (an -O level for render/draw.cpp alone: at -O2 its code is 14 % smaller, 669 against 781 KB; FillTextures -24 %, PushFloatConstants -41 %, DrawStateLockedInner -26 %, FastDrawLocked about the same) and `PGR3_RENUT_OMIT_FRAME_POINTER` (-fomit-frame-pointer for the render thread's files) | off |
 | census | - | `pgr3_draw_census` also counts the fast draws that gather their targets again, by cause (the targets' words, the surface epoch alone, the rest): GetHostSurfaceLocked, BindTargets and GatherTargets are ~3 % together | off |
+| 161 | - | The fast path's ping-pong test reads its key (off by default) before the colour target's 'handed', which sits on the surface's sixth line, read by nothing else in the draw (con73: 0.3 %) | always |
+| 162 | - | The fast path's bind test reads the depth target's 'handed' only while some texture is handed a target's image (g_handed's size on the tiles' line, #159's invariant) | always |
+| 163 | 438 | The kept pipeline key's spec words, plain fetches, clip bit and fetch spec (its third and fourth lines, read at every draw: con73 0.5 %) compared only when the spec answers were made again (a number SpecKeep raises) since the key was last found to hold them; cleared wherever the kept key is set | `pgr3_key_spec_kept` (true) |
+| 164 | 439 | A depth target the fast path marked stencil-used since the surface epoch last moved is not read and marked again at every stencil draw (only RetireTarget clears the mark, and it moves the epoch; con73: 0.25 %) | `pgr3_stencil_noted` (true) |
+| 165 | 440 | FillTextures' first pass prefetches the two epoch buckets (two 16 KB tables) a slot answered by its last is checked against when the binding generation moved since (~90 bumps a frame; con73: TextureBindingEpoch's line, 0.85 %, this function's largest) | `pgr3_epoch_bucket_prefetch` (true) |
+| 166 | 441 | The mesh objects the last frame's probes named, kept in their order; each probe prefetches (to the L2) the one the last frame's probe two places later named, following a draw added or left out by up to three places. A pointer read in order, not a probe computed ahead (#121, #148 cost more than the miss); con73: the object's first read 1.2 % | `pgr3_mesh_history_prefetch` (true) |
+| 167 | 442 | DeviceForDraw asks for a delta's lines past the six the ring prefetched, all at once after its header (bounded by the header's units: the vector only grows), before its copies read them in order (con73: the copies 1.5 %) | `pgr3_delta_lines_prefetch` (true) |
+| 168 | 443 | The ring loop frees the slots it ran eight at a time (one release fence, then relaxed stores of their sequences, in order) and the rest at the run's end, not by a store-release after each item (con73: 0.6 % on that store); a pusher waits for a slot only with all 16,384 full | `pgr3_ring_release_batched` (true) |
+| 169 | - | PushFloatConstants reads the verify form's and the counts' switches from its one-line latch (PushSwitches), not through the latched-switch reads at three verify tests and a count a call (con73: ~0.35 %) | always |
+| 170 | - | DrawStateLockedInner tests the mode control's cull bits before calling SasrtCullBothLocked (out of line, at every draw with sasrt_gpu_skip_cull_both on; its own test, after a primitive test without effects; con73: 0.5 %) | always |
+| 171 | - | The fast path calls DmcFullscreenTakeLocked only with its key on (dmc_renut_handover_fullscreen_take, off by default), latched in the path's Config: the out-of-line call and its static's guard and value at every draw (con73: 0.3 %) | always |
+| 175 | - | (variant 27c only) FastMiss cold and out of line, so the fast path's 23 miss exits are predicted never taken; with `PGR3_RENUT_PARTITION` (-freorder-blocks-and-partition) their blocks go to FastDrawLocked's .cold part. The inliner then took ~12 KB of per-draw helpers into FastDrawLocked (33.8 -> 45.8 KB): measured as a whole build | variant |
+| 176 | - | FastState's kept texture slots as one 64-byte record a slot (header address, header words, object): three arrays before, so a kept slot's test at every draw read three lines | always |
+| 177 | - | Bound's per-draw flags (the depth bias and blend constant answers, viewport_set and its count, index_set, the shared and pushed-shared answers, the pushed buffers' bind) on its first line with the generation, framebuffer and pipeline, g_bound aligned: each sat after the four ConstantUploads (6 KB each) or a SharedConstants copy (con76: the depth bias test 0.5 %) | always |
+| 178 | - | ConstantUpload aligned, PushQuiet's and the all-held exit's fields on its first line, the push paths' next ones (literals, their owners' groups, mirror_stale) on the second; mirror_stale followed the 4 KB mirror (a line of its own a stage) and 'alloc', read only by the ring upload path, came first | always |
+| 179 | - | The render thread's per-draw epoch counters (the surface and framebuffer epochs, the texture frame and epochs, the layout epoch, the write sequence, the export generation, the kick interval's serial, the binding generation) in one aligned struct, render/hot_epochs.h, on two lines: ten globals of four files on about six lines before. The old names are constexpr references to its fields (direct accesses) | always |
+| 180 | (414) | #80's sorting on the ring cleaner thread (the user: "Move the sorting to the ring cleaner thread instead"): the render thread still hands each batch of 32 drawn captures back with one swap under the pool's lock; the ring cleaner thread (core 2), after each of its jobs (several a frame), takes the waiting batches under the lock, reads their captures' sizes with it let go, files them in one short locked pass and frees the extras. The game thread sorts them itself only when the lists it takes from are empty (or before the cleaner's first job). A/B 414 still turns the hand-back off (the render thread sorts) | `pgr3_capture_give_deferred` (true) |
+| 174 | - | The fast path calls FastForceFields (culdcept-nx's banjo_renut_diag_fast_force, a diagnostic) only with its key set, latched in the path's Config: the out-of-line call, its static's guard and its vector's line at every draw, the path's first loads (con76: 0.5 %) | always |
+| 172 | 444 | #166's way for the texture headers the fast draws compare (FastDrawLocked's largest line, 0.7 %): each fast draw's first two slots' headers kept in the frame's order (by the first header), the two the last frame's draw two places later kept prefetched to the L2 | `pgr3_header_history_prefetch` (true) |
+| 173 | 445 | The command stage's stream: the recorder takes its next lines (up to two past each command, only whole lines past every byte written, inside the chunk) as zeros with DC ZVA before writing them, when DCZID_EL0 allows it with 64-byte blocks. A chunk is the one the stage freed last, so each first store into a line read the line's old bytes in from core 3's cache or the L2 (~1 MB of stream a frame) | `pgr3_stream_zva` (true) |
+| build | - | `PGR3_RENUT_HIDDEN_DECLS`: the render thread's six files include gpu/pgr3_hidden_decls.h first (`#pragma GCC visibility push(hidden)`). As PIE code every global another file defines was reached through the GOT (an adrp and a load of its address from the 47 KB .got, then the load itself): batch 26 has 74 such address loads in FastDrawLocked, 55 of PushFloatConstants' 103 adrps, 101 in FillTextures, 18 in WholeGeometryTry; with the option, 0 in each (PC-relative adrp and add). The NRO is one static executable, so no symbol it references is another module's. (-fno-pie for the files, tried first, cannot link: "read-only segment has dynamic relocations".) The build warns that atexit's built-in declaration keeps its visibility (harmless) | off (measured as a whole run) |
 
 con69_batch9 (A/B 421, 420, 419, 1; 25-26 windows each): **421 -1.74 % (25/25)**, **420 -0.42 % (22/25)**, 419
 +1.84 % again (0/26: off by default since batch 10), the control -0.08 %. With 419 off: **38.8 ms, 25.7 fps** (batch 7
@@ -196,6 +217,31 @@ From con72 the A/B tomls set `banjo_renut_draw_counts = false` (tools/make_batch
 10 s report's per-draw statistics are counted only with logs on, and the shipped toml has `log_level = "off"`, so a
 release never counts them; the runs kept the logs (for the A/B lines) and paid for the counting (CountPushedConstants'
 add alone 0.4 % in con71). Absolute times from con72 on are therefore not comparable with the runs before.
+
+**con73_batch25 (A/B 437, 436, 435, 1; 25-26 windows each; the running grid): 31.85 ms, 9.42 us a draw, 30 fps (the
+cap)**: 435 -18.53 % (26/26: 39.10 ms without it), 436 -1.10 % (25/25), 437 -0.99 % (25/25), the control +0.10 %. The
+pictures: the grey band over the bottom HUD after "CONTINUE EVENT" (200 s) and the faded player car on the grid (230 s
+on) are the game's own: con74_bandcheck_play, the play build from before batch 1, shows both the same.
+
+con75_batch25o2 (`PGR3_DRAW_OPT_LEVEL=2`, otherwise batch 25; 600 s, 12-13 windows a target): **33.1 ms, 9.80 us a draw:
++4.0 % against -O3** (con73), though draw.cpp's code is 14 % smaller: -O3 stays. The A/B items measured the same there
+(435 -14.6 %, 436 -1.2 %, 437 -0.6 %).
+
+con76_batch26hd (batch 26 with `PGR3_RENUT_HIDDEN_DECLS`; A/B 438-443, 1; 14-15 windows each; 1,000 s): **438 (#163)
+-0.54 % (14/14)**, **443 (#168) -0.39 % (13/14)**; 441 (#166) +0.04 % (5/15), 439 (#164) +0.06 % (6/14): neutral,
+**off**; 440 (#165) +0.08 % (3/15) and **442 (#167) +0.26 % (2/15)**: **off**; the control -0.03 %. The pictures at
+200 s and 990 s are con73's. Its absolute time, **33.2 ms, 9.80 us a draw**, is con75's (-O2) and 4 % over con73's:
+the profile moved by function, not evenly (FastDrawLocked +2.3 points of a core, WholeGeometryTry +1.8 with #166's step,
+BindWholeStreams +0.9, the ring loop +0.8; MeshObjectAt -0.8, #166's saving), and #163's number sat at the end of
+SpecKeep, past its five arrays, a line of its own read at every draw (0.3 %; moved to the first line for batch 27).
+
+**con77_batch25again (batch 25's NRO again, 600 s): 31.6 ms, 9.34 us a draw** (435 -18.9 %, 436 -1.1 %, 437 -1.1 %):
+the console did not drift (the other session changed nothing on it; the workload's counts are the same in every run).
+Each run is steady over its whole length (100 s bins within 0.1 ms), so -O2 (con75) and batch 26 with hidden
+declarations (con76) are ~5 % slower builds, though batch 26's own items each measured faster inside its run. Every hot
+function sits elsewhere in each build (the render thread's ~110 KB of hot functions against the A57's 48 KB, 3-way
+instruction cache: 16 KB ways), so without a profile a build's layout alone moves the render thread by about as much as
+a large item. Absolute times are compared between builds from here only with that in mind; in-run halves stay exact.
 
 con68_batch7 (A/B 419, 418, 1; 33-34 windows each): **419 +1.8 % render thread (0/33 lower): off**; 418 -0.2 %
 (24/34); the control -0.1 %. The profile behind 127-130 (batch 7's, line tables): the ring loop's 4.4 % is not idle:

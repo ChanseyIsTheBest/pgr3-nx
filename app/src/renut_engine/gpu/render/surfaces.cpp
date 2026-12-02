@@ -109,8 +109,7 @@ uint64_t g_color_info_epoch_bumps = 0;  // port 449 (render thread)
 }  // namespace
 
 void ForgetBoundTargetsLocked();  // sasrt-nx (2026-10-20): render/draw.cpp
-uint64_t g_surface_epoch = 1;
-uint64_t g_framebuffer_epoch = 1;
+HotEpochs g_hot_epochs;  // pgr3-nx (#179): render/hot_epochs.h (g_surface_epoch, g_framebuffer_epoch and the rest)
 
 namespace {
 
@@ -1931,7 +1930,7 @@ HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_
   return depth;
 }
 
-uint64_t g_surface_write_seq = 0;  // sasrt-nx (2026-10-20)
+// (g_surface_write_seq: render/hot_epochs.h, pgr3-nx #179; sasrt-nx 2026-10-20)
 uint64_t g_blur_color_write_last = 0;  // blur-nx (2026-11-11, port 76; its key 220: blur_renut_edram_inherit)
 
 HostSurface *DepthRestoreSourceLocked(const HostSurface *depth) {

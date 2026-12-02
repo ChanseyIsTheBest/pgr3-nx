@@ -183,6 +183,48 @@ REXCVAR_DEFINE_BOOL(pgr3_whole_held_once, true, "PGR3/Renderer",
                     "buffer written every frame walked its whole range's store cards at each of its draws. The same "
                     "answers. false: walked at every call, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_key_spec_kept, true, "PGR3/Renderer",
+                    "Renut's fast draw path (#163, A/B 438): the kept pipeline key's spec words, plain fetches, clip bit "
+                    "and fetch spec (two of its lines, read at every draw) compared with the spec answers only when the "
+                    "answers were made again since the key was last found to hold them. The same keys. false: compared "
+                    "at every draw, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_stencil_noted, false, "PGR3/Renderer",
+                    "Renut's fast draw path (#164, A/B 439): a depth target the path marked as stencil-used since the "
+                    "surface epoch last moved is not read and marked again at every stencil draw (only a retire clears "
+                    "the mark, and it moves the epoch). The same marks. false: at every stencil draw, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_epoch_bucket_prefetch, false, "PGR3/Renderer",
+                    "Renut's texture slots (#165, A/B 440): FillTextures' first pass prefetches the two epoch buckets a "
+                    "slot answered by its last will be checked against when the binding generation moved since. "
+                    "Prefetches only. false: none")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_mesh_history_prefetch, false, "PGR3/Renderer",
+                    "Renut's mesh objects (#166, A/B 441): the objects the last frame's mesh probes named are kept in "
+                    "their order, and each probe prefetches (to the L2) the object the last frame's probe two places "
+                    "later named: a frame's draws come in nearly the last frame's order. Prefetches only. false: none")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_delta_lines_prefetch, false, "PGR3/Renderer",
+                    "Renut's queued draws (#167, A/B 442): DeviceForDraw asks for a delta's lines past the six the ring "
+                    "prefetched, all at once after its header, before its copies read them in order. Prefetches only. "
+                    "false: none")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_ring_release_batched, true, "PGR3/Renderer",
+                    "Renut's render ring (#168, A/B 443): the slots the render thread has run are freed eight at a time "
+                    "(one release fence, then their sequences stored relaxed) and the rest at the run's end, not by a "
+                    "store-release after each item. false: one store-release an item, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_header_history_prefetch, false, "PGR3/Renderer",
+                    "Renut's fast draw path (#172, A/B 444): each fast draw's first two texture headers are kept in the "
+                    "frame's order, and the headers the last frame's draw two places later kept are prefetched (to the "
+                    "L2): #166's way for the header compare. Prefetches only. false: none")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_stream_zva, false, "PGR3/Renderer",
+                    "Renut's command stage stream (#173, A/B 445): the render thread takes the stream's next lines as "
+                    "zeros (DC ZVA, when the CPU allows it at EL0 with 64-byte blocks) before writing them, instead of "
+                    "reading in their old bytes (a chunk is the one the stage on core 3 freed last). Only lines past "
+                    "every byte written. false: the stores read each line in, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pgr3_draw_census, false, "PGR3/Debug",
                     "The per-draw batch's census (gpu/pgr3_draw_batch.h): how many fast draws change no device field "
                     "(#44), could be merged with the draw before (#26), and the kicks and stage priority changes; one "
@@ -228,6 +270,14 @@ void LatchSwitches() {
     s.on[kTargetWordsExact] = REXCVAR_GET(pgr3_target_words_exact);
     s.on[kPushQuietSkip] = REXCVAR_GET(pgr3_push_quiet_skip);
     s.on[kWholeHeldOnce] = REXCVAR_GET(pgr3_whole_held_once);
+    s.on[kKeySpecKept] = REXCVAR_GET(pgr3_key_spec_kept);
+    s.on[kStencilNoted] = REXCVAR_GET(pgr3_stencil_noted);
+    s.on[kEpochBucketPrefetch] = REXCVAR_GET(pgr3_epoch_bucket_prefetch);
+    s.on[kMeshHistory] = REXCVAR_GET(pgr3_mesh_history_prefetch);
+    s.on[kDeltaLines] = REXCVAR_GET(pgr3_delta_lines_prefetch);
+    s.on[kRingReleaseBatched] = REXCVAR_GET(pgr3_ring_release_batched);
+    s.on[kHeaderHistory] = REXCVAR_GET(pgr3_header_history_prefetch);
+    s.on[kStreamZva] = REXCVAR_GET(pgr3_stream_zva);
     s.census = REXCVAR_GET(pgr3_draw_census);
     s.fast_slot_prefetch = REXCVAR_GET(pgr3_fast_slot_prefetch);
     g_switches = s;
@@ -265,6 +315,14 @@ const char *AbName(int target) {
   case kTargetWordsExact: return "targets gathered again only when their words changed (pgr3_target_words_exact, #154)";
   case kPushQuietSkip: return "a stage's constant push skipped when it would change nothing (pgr3_push_quiet_skip, #156)";
   case kWholeHeldOnce: return "a whole range found written not walked again in the kick interval (pgr3_whole_held_once, #160)";
+  case kKeySpecKept: return "the kept key's spec parts compared only after the spec answers were made again (pgr3_key_spec_kept, #163)";
+  case kStencilNoted: return "a depth target's stencil mark not read and written again while noted (pgr3_stencil_noted, #164)";
+  case kEpochBucketPrefetch: return "FillTextures' first pass prefetches a slot's two epoch buckets (pgr3_epoch_bucket_prefetch, #165)";
+  case kMeshHistory: return "the mesh object two probes on, from the last frame's order, prefetched to the L2 (pgr3_mesh_history_prefetch, #166)";
+  case kDeltaLines: return "DeviceForDraw asks for the delta's lines past the ring's six at once (pgr3_delta_lines_prefetch, #167)";
+  case kRingReleaseBatched: return "the ring's slots freed eight at a time after one fence (pgr3_ring_release_batched, #168)";
+  case kHeaderHistory: return "the texture headers two draws on, from the last frame's order, prefetched to the L2 (pgr3_header_history_prefetch, #172)";
+  case kStreamZva: return "the command stream's next lines taken as zeros (DC ZVA) before they are written (pgr3_stream_zva, #173)";
   default: return nullptr;
   }
 }

@@ -164,7 +164,39 @@ endif()
 # render/draw.cpp alone after the build's -O3 (e.g. -O2: smaller code for the instruction cache).
 option(PGR3_RENUT_OMIT_FRAME_POINTER "pgr3-nx: -fomit-frame-pointer for the render thread's renderer files" OFF)
 set(PGR3_DRAW_OPT_LEVEL "" CACHE STRING "pgr3-nx: an -O level for render/draw.cpp alone (empty: the build's)")
+# pgr3-nx (2026-12-03): PGR3_RENUT_HIDDEN_DECLS, the same files' declarations hidden (gpu/pgr3_hidden_decls.h, included
+# first): as PIE code every global another file defines was reached through the GOT (adrp, a load of its address from
+# the 47 KB .got, then the load itself: 74 such loads in FastDrawLocked alone, each a GOT line more for the L1); hidden,
+# PC-relatively (adrp and add). The NRO is one static executable, so nothing it references can be another module's.
+# (-fno-pie for these files cannot link: "read-only segment has dynamic relocations".) OFF: the build as before.
+option(PGR3_RENUT_HIDDEN_DECLS "pgr3-nx: the render thread's renderer files reach other files' globals without the GOT" OFF)
+# pgr3-nx (2026-12-03): PGR3_RENUT_PARTITION, -freorder-blocks-and-partition for the same files (off by default on
+# AArch64): the blocks GCC predicts cold without a profile (the [[unlikely]] paths, the misses, cold calls) go to a
+# function's .cold part in .text.unlikely, so the render thread's hot code (~110 KB of functions for a 48 KB, 3-way
+# instruction cache: con77 against con76, a build's layout alone moved it ~5 %) is denser. OFF: the build as before.
+option(PGR3_RENUT_PARTITION "pgr3-nx: the render thread's renderer files' cold blocks in .text.unlikely" OFF)
+if(REXGLUE_PLATFORM_SWITCH AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND PGR3_RENUT_PARTITION)
+    set_property(SOURCE
+        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/draw.cpp"
+        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/textures.cpp"
+        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/surfaces.cpp"
+        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/queued.cpp"
+        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/render_thread.cpp"
+        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_record.cpp"
+        TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS "-freorder-blocks-and-partition")
+endif()
 if(REXGLUE_PLATFORM_SWITCH AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    if(PGR3_RENUT_HIDDEN_DECLS)
+        set_property(SOURCE
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/draw.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/textures.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/surfaces.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/queued.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/render_thread.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_record.cpp"
+            TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS
+            "-include" "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/pgr3_hidden_decls.h")
+    endif()
     if(PGR3_RENUT_OMIT_FRAME_POINTER)
         set_property(SOURCE
             "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/draw.cpp"

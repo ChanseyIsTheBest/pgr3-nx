@@ -716,6 +716,21 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
   }
 }
 
+// pgr3-nx (2026-12-03, #173): DC ZVA allowed at EL0 (DCZID_EL0's DZP clear) with a 64-byte block (BS 4: 16 words), as
+// Recorder::Emit assumes; read once.
+bool StreamZvaOk() {
+#if defined(__aarch64__)
+  static const bool ok = [] {
+    uint64_t d;
+    asm volatile("mrs %0, dczid_el0" : "=r"(d));
+    return (d & 16u) == 0 && (d & 15u) == 4u;
+  }();
+  return ok;
+#else
+  return false;
+#endif
+}
+
 // The proxy. Render thread only.
 class Recorder final : public plume::RenderCommandList {
 public:
@@ -735,6 +750,18 @@ public:
     }
     uint8_t *const next = p + size;
     wp_ = next;
+#if defined(__aarch64__)
+    // pgr3-nx (2026-12-03, #173, pgr3_stream_zva / A/B 445): the stream's lines up to two past this command taken as
+    // zeros (DC ZVA) before they are written: a chunk is the one the stage freed last, its lines in core 3's cache or
+    // the L2, and each first store into one read its old bytes in first. Only whole lines past every byte written
+    // (zva_to_ starts at the write pointer rounded up and only grows) and inside the chunk.
+    if (zva_on_) {
+      while (zva_to_ < next + 128 && zva_to_ + 64 <= end_) {
+        asm volatile("dc zva, %0" : : "r"(zva_to_) : "memory");
+        zva_to_ += 64;
+      }
+    }
+#endif
     const uint32_t n = ++commands_;
     due_ = next >= publish_at_ || n >= publish_commands_;
     Header &h = *reinterpret_cast<Header *>(p);
@@ -797,6 +824,9 @@ public:
     end_ = base + kChunkBytes;
     publish_at_ = base + kPublishBytes;
     due_ = false;
+    // pgr3-nx (#173): from the first whole line past the write pointer (lines zeroed ahead before are unwritten still)
+    zva_to_ = reinterpret_cast<uint8_t *>((reinterpret_cast<uintptr_t>(wp_) + 63) & ~uintptr_t(63));
+    zva_on_ = StreamZvaOk() && ::pgr3::draw_batch::On(::pgr3::draw_batch::kStreamZva);
   }
 
   void Drain() {
@@ -1092,6 +1122,8 @@ private:
   uint8_t *end_ = nullptr;
   uint8_t *publish_at_ = nullptr;
   bool due_ = false;
+  bool zva_on_ = false;        // pgr3-nx (#173): latched at each chunk's start (Publish)
+  uint8_t *zva_to_ = nullptr;  // pgr3-nx (#173): the first line not taken as zeros yet (every line from it unwritten)
 
   void PutPtr(Op op, const void *ptr) {
     Put(Emit(op, Size<Ptr>()), Ptr{ptr});
