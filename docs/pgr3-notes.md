@@ -590,6 +590,32 @@ misaligned pointer (0x280bbd9c2f) and the buffer reference read through it looke
 Once in about ten runs of the PGO build, not in its repeat (con15b) or since; the build compiles FFmpeg with LTO and
 PGO (`BANJO_SWITCH_SDK_OPT`). Watched, not explained.
 
+### PGO + LTO trained again on a driven race (2026-12-03)
+
+After the per-draw batches 1-28 (docs/pgr3-draw-batch.md: the draw path's functions all changed, so the old profile
+no longer matched them), the user: "do PGO+LTO make sure you train on an actual race by driving". The instrumented NRO
+(app/out/switch-pgo-gen, commit c2d14c2f's tree, LTO, in place; out/elf/renut_pgo2_gen.*) played the Playtime route
+into Tokyo's race and then drove it by script (tools/make_pgo_train_toml.py, out/pgo_train_tokyo.toml): from 230 s
+the accelerator in 10 s bursts with a 3 s reverse after each, the steering (the left stick's x only:
+`input_script_sticks_axes = 1`, `input_script_sticks_amp = 20000`, two SDK keys added for it) wandering. No autopilot:
+the car drives through the race and the city streams in, scraping and backing off barriers (con80's shots: the
+straight, the Bridgestone bridge, the start line, the au shop street at 800 s). The first try (con79: the accelerator
+held throughout) pinned the car against the first turn's barrier at 0 mph from ~300 s and was stopped; its stream (5)
+was not used. con80's stream (`banjo_pgo_6.stream`, 1,140 s: the menus, the grid, ~15 min of driving) alone was
+merged into `pgo-inplace/` (495 files; the profile before it is kept in out/pgo-inplace.prev_20261202 and in git's
+history), and `tools/build_switch_release.bat` built the released form from it (app/out/switch-pgo-use; no profile
+mismatch in its log; out/elf/renut_pgo2_use.*).
+
+**con81 (Tokyo's start grid, 600 s, A/B 438, 443, 1; 17 windows each): 19.05 ms render thread a frame, 5.62 us a
+draw, 30.00 fps, GPU 25.4 ms** — against 31.6 ms for the same grid without PGO and LTO (con77, batch 25: -40 %) and
+28.0 ms for the PGO build of 2026-12-02 (con14, before the per-draw batches). The batch's items still count inside it:
+438 -1.30 % (17/17), 443 -0.71 % (16/17), the control -0.03 %. The picture at 200 s is con73's and con77's. The game
+is at its 30 fps cap with the GPU (25.4 ms) the longer of the two.
+
+**con82 (the same release driving: out/con_release_drive.toml, the training route and driving with A/B target 1
+for the 4 s lines): in the 82 driving halves the render thread 17.3 ms a frame on average and 21.9 ms in the worst,
+29.64 fps on average and 28.6 in the worst, ~2,580 draws a frame (3,323 at most), the GPU 23.4 ms.**
+
 ### The car preview's squashed car: BeginTiling's full viewport (2026-12-02)
 
 The lobby's car preview and the colour select (the user's "obviously this isn't rendering right") showed the car
