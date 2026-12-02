@@ -9,6 +9,12 @@ includes = [
 "overrides.toml",
 ]
 
+# pgr3-nx (2026-12-02, the cockpit view that drew only the sky and the vertex explosions at the race's start): vupkd3d128
+# type 6 (NORMPACKED64) as the console unpacks it, the low doubleword with the 3.0 / 1.0 biases (the SDK's
+# vupkd3d_exact form, for this type alone). PGR3's animation keys are NORMPACKED64 (sub_8225F8A8): with the default form
+# a zero field decoded as -768 and the drivers' skeletons and the cockpit camera (the driver's head) went kilometres off.
+vupkd3d_packed64_exact = true
+
 # The base's optimised codegen keys that need no per-game audit (they change how the C++ is written, not what the
 # guest sees; banjo-nx's renut_config.toml carries the reasoning and the console measurements for each):
 cr_as_local = true

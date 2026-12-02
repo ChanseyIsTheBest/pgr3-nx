@@ -683,9 +683,34 @@ only cap is 32, which would spill heavily). No run-time shader compile in these 
 above (con44, 2.5 minutes of wander): 27-30 fps (mostly 29), the GPU 19-20 ms a frame on the 10 s line (12.7 ms of work
 in its profile), the render thread 21-31 ms: the render thread decides the frame rate, not the GPU.
 
-### Open: the in-car camera shows only sky, and the XMA decoder's rare crash (2026-12-02)
+### The in-car camera (fixed) and the XMA decoder's rare crash (open) (2026-12-02)
 
-**The in-car view** (the third camera with LB: far chase, near chase, in-car, bumper, bonnet). Only the sky and the
+**Fixed: the cockpit view and the drivers' vertex explosions were one fault, the code generator's vupkd3d128 type 6.**
+PGR3's animation keys are NORMPACKED64 (4:20:20:20 in 64 bits): sub_8225F8A8, the key interpolator, loads two keys
+into the vectors' low doubleword (`lvlx` + `vsldoi ...,8`), unpacks them with `vupkd3d128 ...,24` and decodes
+round((u - 3.0) * 2^22) / 2^14. The generator's default form for type 6 read the high doubleword, converted the fields
+to float and dropped the 3.0 bias, so a zero field decoded as (0 - 3) * 256 = -768 and the others as garbage: every
+animated translation. The drivers' skeletons (22 bones, poses 7010E1C0 / 7010E240) came out kilometres apart (the
+explosions at the race's start), and the cockpit camera (camera mode 2, sub_822FB6F0 -> sub_822FB108), which sits at
+the driver's head bone (the animation manager sub_82281250's virtual +120, sub_8227FDE0 -> sub_82286E40 ->
+sub_8227CCF8), was put at about (-2134, -2329, -3901): 2.3 km under the road, its rotation right. The world was culled
+for that camera (the sky draws take the rotation alone). The SDK already had the console's form behind `vupkd3d_exact`
+(port 144, Xenia's EmitULONG_4202020: the low doubleword, the 3.0 / 1.0 biases), off by default with its NORMSHORT2 /
+NORMPACKED32 NaN changes. A new codegen key `vupkd3d_packed64_exact` takes that form for type 6 alone (sdk config.h,
+config.cpp, builders/vector.cpp, test_recompiler.cpp); app/renut_config.toml sets it. sub_8225F8A8 is the only type-6
+user, so nothing else is generated differently.
+How it was found: RenderDoc in Ryujinx (out/emu_runs/ryucam3, out/rdc/ryucam3: the broken view's main pass and mirror
+draw the sky alone, its world constants stale from the reflection cube), then logging natives on the console: the
+cockpit camera's state (con55: the position above), a check after the hierarchy pass sub_8227BE80 (con56: every bone's
+local translation (x, -768, -768)). The bumper and roof views (modes 3 / 4, sub_822FAE08) were never broken. After the
+fix (Ryujinx, out/emu_runs/ryufix1): no bone past 500 units in a whole race, the cockpit camera at the car (672, -0.8,
+-452), moving about 0.4 units a frame; the car now drives the lap where the earlier runs ended in a wall. Console
+(con57_fix, the shipped build without the logging natives, the card's NRO since): the cockpit view drawn whole (the
+interior, the mirror, the city through the windscreen, at 80 and 75 mph), and the start grid's grandstand full of
+spectators where it was empty before (con56 against con57 at the same second: the crowd is animated through the same
+skeletons, so its meshes had gone too).
+
+**The in-car view as it was** (the third camera with LB: far chase, near chase, in-car, bumper, bonnet). Only the sky and the
 distant horizon backdrop are drawn, the HUD over them. A one-frame capture (con50, `deadpool_frame_diag_at_s`): the
 main 1024x600 pass has 22 draws (about 1,970 in the other views), no shadow-map pass; the reflection cube's six faces
 (437 draws) and the mirror (a 336x80 corner of the main target, resolved) are drawn as always. The renderer drops
