@@ -4303,6 +4303,11 @@ inline bool StageSwapOn() {
     }
     return;
   }
+  // pgr3-nx (2026-12-02, the per-draw batch's #84, pgr3_push_no_compare / A/B 417): a group the replay wrote since its
+  // push (or whose 'valid' was lost) is pushed again without comparing it with the pushed bytes. Only 19.9 % of those
+  // compares found the bytes the same (the London race), and a compare read both 64-byte copies before the push read
+  // the device's again: pushing the same bytes is the same constants. Off: compared, as before.
+  const bool no_compare = ::pgr3::draw_batch::On(::pgr3::draw_batch::kPushNoCompare);
   for (uint64_t check = all_held ? 0 : summary.groups & (unheld | dirty); check; check &= check - 1) {
     const u32 bit = u32(std::countr_zero(check));
     const u32 group = 63 - bit;
@@ -4322,6 +4327,10 @@ inline bool StageSwapOn() {
       }
       if (!(registers & ~held) && !((dirty >> bit) & 1))
         continue;  // valid, and the replay has not written it since
+      if (no_compare) {  // pgr3-nx (#84)
+        push |= uint64_t(1) << bit;
+        continue;
+      }
       const bool differs =
           ConstantGroupDiffers(last.bytes + group * kConstantGroupBytes, constants.Register(group * 4), registers);
       ++g_const_compared;
@@ -4338,6 +4347,10 @@ inline bool StageSwapOn() {
     }
     if (!((dirty >> bit) & 1))
       continue;  // valid, and the replay has not written it since
+    if (no_compare) {  // pgr3-nx (#84)
+      push |= uint64_t(1) << bit;
+      continue;
+    }
     const u8 *cached = last.bytes + group * kConstantGroupBytes;
     const u8 *guest = constants.Register(group * 4);
     uint64_t diff = 0;
@@ -5746,7 +5759,11 @@ inline u32 last_dim(const SharedConstants &sc, u32 r) {
 // banjo-nx (2026-10-28, per-draw night): the test inline and the set-up out of line: a call at every draw before, and,
 // the block coming back by reference from a call, every mark of its fields worked its offset and lines out at run time
 // (inline, the fast path's marks are constants).
+// pgr3-nx (2026-12-02, #109): counted at every description of the bound fetch entries (DescribeBoundFetches) and at the
+// block's set-up here (which zeroes them): the fast path keeps its entries only while none came between.
+uint64_t g_bound_describe_gen = 0;
 [[gnu::cold, gnu::noinline]] void InitDrawSharedLocked() {
+  ++g_bound_describe_gen;  // pgr3-nx (#109)
   std::memset(&g_draw_sc, 0, sizeof(g_draw_sc));
   for (u32 r = 0; r < 32; ++r)
     SetSlotDefaults(g_draw_sc, r);
@@ -8231,6 +8248,7 @@ void CheckBoundFetchEndians(SharedConstants &sc, u32 bound_entries) {
 u32 DescribeBoundFetches(const GuestDevice &device, const DrawCall &call, const ShaderRecord &vs,
                          const VertexDeclarationRecord &declaration, const u32 *shader_strides,
                          SharedConstants &sc, u32 *entries = nullptr) {
+  ++g_bound_describe_gen;
   // banjo-nx (2026-10-19, render-thread proposal 21; 2026-10-23 from the shader's record, DrawSummaryOf): whether the
   // shader has any input fetched by another index: most have none, and their draws skip the scan of cold input records.
   if (!vs.entry || !DrawSummaryOf(vs).bound_fetches)
@@ -11949,6 +11967,11 @@ struct FastState {
   // shader, fetch constants and fetch slots in the same chunk, kick and command list: the same words, nothing to do.
   bool fetch_kept = false;
   u32 fetch_kept_mask = 0;
+  // pgr3-nx (2026-12-02, #109): the bound fetch entries' last description by this path (its fetch mask, and
+  // g_bound_describe_gen then).
+  bool bound_kept = false;
+  u32 bound_fetch_mask = 0;
+  uint64_t bound_gen = 0;
   const void *fetch_kept_chunk = nullptr;
   uint64_t fetch_kept_flush = 0, fetch_kept_resets = 0, fetch_kept_list = 0, fetch_kept_export = 0;
   // banjo-nx (2026-10-27, banjo_renut_fetch_cache): the kept data was the fetch cache's pool (proven for the kick: kept
@@ -13336,23 +13359,39 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // their lines to the GPU again at every draw): the last draw's entries kept, zeroed, described again, compared.
   constexpr u32 kBoundEntries = sizeof(SharedConstants::bound_fetch) / sizeof(SharedConstants::bound_fetch[0]);
   static_assert(kBoundEntries <= 32);
-  const u32 old_entries = g_draw_sc_track.bound_entries;
-  u32 old_bound[kBoundEntries][sizeof(sc.bound_fetch[0]) / 4];
-  for (u32 bits = old_entries; bits; bits &= bits - 1) {
-    const u32 i = u32(std::countr_zero(bits));
-    std::memcpy(old_bound[i], sc.bound_fetch[i], sizeof(old_bound[i]));
-    std::memset(sc.bound_fetch[i], 0, sizeof(sc.bound_fetch[0]));
-  }
+  // pgr3-nx (2026-12-02, the per-draw batch's #109, pgr3_bound_fetch_keep / A/B 418): the entries and the fetch mask kept
+  // from this path's last description when nothing they come from changed: the same shaders, no change to the fetch
+  // constants, the stream sources and strides or the declaration (the fields the fetch data's keep below trusts), no
+  // Draw*UP vertices, and no description since (g_bound_describe_gen: DescribeBoundFetches is the entries' writer).
+  const bool bound_keep = f.bound_kept && f.bound_gen == g_bound_describe_gen && !shaders_changed &&
+                          !(fields & (kFieldFetch | kFieldVertexFetch | kFieldStreams | kFieldDecl)) &&
+                          !call.up_vertices && ::pgr3::draw_batch::On(::pgr3::draw_batch::kBoundFetchKeep);
   u32 bound_entries = 0;
-  const u32 fetch_mask = (vs->entry ? vs->entry->vertexFetchMemoryMask : 0) |
-                         DescribeBoundFetches(device, call, *vs, *declaration, shader_strides, sc, &bound_entries);
-  g_draw_sc_track.bound_entries = bound_entries;
-  for (u32 bits = old_entries | bound_entries; bits; bits &= bits - 1) {
-    const u32 i = u32(std::countr_zero(bits));
-    static constexpr u32 kZeroEntry[sizeof(sc.bound_fetch[0]) / 4] = {};
-    const void *was = ((old_entries >> i) & 1) ? static_cast<const void *>(old_bound[i]) : kZeroEntry;
-    if (!SameBytes<sizeof(sc.bound_fetch[0])>(was, sc.bound_fetch[i]))
-      MarkShared(sc, sc.bound_fetch[i], sizeof(sc.bound_fetch[0]));
+  u32 fetch_mask = 0;
+  if (bound_keep) {
+    bound_entries = g_draw_sc_track.bound_entries;
+    fetch_mask = f.bound_fetch_mask;
+  } else {
+    const u32 old_entries = g_draw_sc_track.bound_entries;
+    u32 old_bound[kBoundEntries][sizeof(sc.bound_fetch[0]) / 4];
+    for (u32 bits = old_entries; bits; bits &= bits - 1) {
+      const u32 i = u32(std::countr_zero(bits));
+      std::memcpy(old_bound[i], sc.bound_fetch[i], sizeof(old_bound[i]));
+      std::memset(sc.bound_fetch[i], 0, sizeof(sc.bound_fetch[0]));
+    }
+    fetch_mask = (vs->entry ? vs->entry->vertexFetchMemoryMask : 0) |
+                 DescribeBoundFetches(device, call, *vs, *declaration, shader_strides, sc, &bound_entries);
+    g_draw_sc_track.bound_entries = bound_entries;
+    for (u32 bits = old_entries | bound_entries; bits; bits &= bits - 1) {
+      const u32 i = u32(std::countr_zero(bits));
+      static constexpr u32 kZeroEntry[sizeof(sc.bound_fetch[0]) / 4] = {};
+      const void *was = ((old_entries >> i) & 1) ? static_cast<const void *>(old_bound[i]) : kZeroEntry;
+      if (!SameBytes<sizeof(sc.bound_fetch[0])>(was, sc.bound_fetch[i]))
+        MarkShared(sc, sc.bound_fetch[i], sizeof(sc.bound_fetch[0]));
+    }
+    f.bound_kept = !call.up_vertices;  // pgr3-nx (#109)
+    f.bound_fetch_mask = fetch_mask;
+    f.bound_gen = g_bound_describe_gen;
   }
   for (u32 bits = g_draw_sc_track.fetch_slots & ~fetch_mask; bits; bits &= bits - 1)
     SetShared(sc, sc.vertex_fetch_slots[64 + std::countr_zero(bits)], 0u);

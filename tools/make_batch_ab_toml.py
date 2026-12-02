@@ -28,6 +28,7 @@ def main():
     ap.add_argument('--out', default=os.path.join(here, '..', 'out', 'con_batch_ab.toml'))
     ap.add_argument('--targets', default=TARGETS)
     ap.add_argument('--half', default='4')
+    ap.add_argument('--no-census', action='store_true', help='pgr3_draw_census off (a count a draw: ~0.7 %%)')
     a = ap.parse_args()
     base = open(os.path.join(here, '..', 'dist', 'switch', 'pgr3-nx', 'renut.toml'), encoding='utf-8').read()
     m.COMMENTS.clear()  # (the shipped file has its comments already)
@@ -36,7 +37,7 @@ def main():
         'input_script': ROUTE,
         'banjo_renut_ab_targets': '"%s"' % a.targets,
         'banjo_renut_ab_s': a.half,
-        'pgr3_draw_census': 'true',
+        'pgr3_draw_census': 'false' if a.no_census else 'true',
         'pgr3_inflate_verify': '0',
     }
     listed = set(a.targets.split(','))

@@ -8,11 +8,12 @@
 #include <algorithm>
 #include <mutex>
 
-REXCVAR_DEFINE_INT32(pgr3_stage_priority, 0x2A, "PGR3/Renderer",
+REXCVAR_DEFINE_INT32(pgr3_stage_priority, 0, "PGR3/Renderer",
                      "deko3d command stage (#64, A/B 410): its priority on core 3, above the game's Audio Worker there "
                      "(0x2B; the stage's own key, banjo_deko3d_command_stage_priority, puts it at 0x2E below it). The "
                      "render thread waits for the stage at each kick and present: the London race 2.6 ms a frame. 0: "
-                     "banjo_deko3d_command_stage_priority as before. Scheduling only")
+                     "banjo_deko3d_command_stage_priority as before (the default: con64 and con65 measured 0x2A neutral on "
+                     "Tokyo's grid, render thread +0.2 / +0.1 %). Scheduling only")
     .range(0, 0x3F)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pgr3_kick_in_stream, true, "PGR3/Renderer",
@@ -51,11 +52,22 @@ REXCVAR_DEFINE_BOOL(pgr3_smaa_framebuffer_retire, true, "PGR3/Renderer",
                     "deko3d command stage (the render thread waited for its whole backlog) once a frame (con64). The "
                     "same pixels. false: one, destroyed when replaced, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_push_no_compare, true, "PGR3/Renderer",
+                    "Renut's float constants (#84, A/B 417): a constant group written since its last push is pushed "
+                    "again without comparing it with the pushed bytes (only 19.9 % of the compares found them the same "
+                    "in the London race; each read both 64-byte copies). The same constants. false: compared, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pgr3_fast_slot_prefetch, false, "PGR3/Renderer",
                     "Renut's fast draw path: the texture slots' headers and memo entries and the pipeline cache's "
                     "entry prefetched ahead of their use (banjo-nx 2026-11-21, its A/B 178). PGR3's console run "
                     "con63_batch1 (Tokyo's grid): the render thread 2.4 % slower with them (0 of 5 windows lower), so "
                     "off here. true: as banjo-nx ships them (A/B 178 then measures them)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_bound_fetch_keep, true, "PGR3/Renderer",
+                    "Renut's fast draw path (#109, A/B 418): the bound fetch entries (DescribeBoundFetches) and the "
+                    "fetch mask kept from its last description while the shaders, the fetch constants, the stream "
+                    "sources and strides and the declaration are unchanged (the fields the fetch data's keep trusts) "
+                    "and no other description came between. The same entries. false: described at every draw")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pgr3_draw_census, false, "PGR3/Debug",
                     "The per-draw batch's census (gpu/pgr3_draw_batch.h): how many fast draws change no device field "
@@ -81,6 +93,8 @@ void LatchSwitches() {
     s.on[kGiveDeferred] = REXCVAR_GET(pgr3_capture_give_deferred);
     s.on[kMemExportOnce] = REXCVAR_GET(pgr3_memexport_bind_once);
     s.on[kSmaaRetire] = REXCVAR_GET(pgr3_smaa_framebuffer_retire);
+    s.on[kPushNoCompare] = REXCVAR_GET(pgr3_push_no_compare);
+    s.on[kBoundFetchKeep] = REXCVAR_GET(pgr3_bound_fetch_keep);
     s.census = REXCVAR_GET(pgr3_draw_census);
     s.fast_slot_prefetch = REXCVAR_GET(pgr3_fast_slot_prefetch);
     g_switches = s;
@@ -97,6 +111,8 @@ const char *AbName(int target) {
   case kGiveDeferred: return "capture give-backs sized and sorted by the taking thread (pgr3_capture_give_deferred, #80)";
   case kMemExportOnce: return "the memexport buffer's bind recorded once per list (pgr3_memexport_bind_once, #120)";
   case kSmaaRetire: return "SMAA's target framebuffers kept and retired with the frame (pgr3_smaa_framebuffer_retire, #116)";
+  case kPushNoCompare: return "written constant groups pushed without the compare (pgr3_push_no_compare, #84)";
+  case kBoundFetchKeep: return "the bound fetch entries kept while their inputs hold (pgr3_bound_fetch_keep, #109)";
   default: return nullptr;
   }
 }

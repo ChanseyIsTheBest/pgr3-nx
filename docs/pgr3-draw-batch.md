@@ -101,8 +101,27 @@ All on: the render thread **42.2-42.7 ms a frame** on the grid (batch 1: 45.9), 
 generation changes and destroyed at once (Smaa::Prepare; the frame chain through Deko3DFramebuffer's destructor).
 SMAA is on in the shipped tomls (the user's play config has it off).
 
-Batch 3 (con65, under test): #120 (A/B 415) the memexport buffer's bind recorded once per list, not at every draw;
-#116 (A/B 416) SMAA's target framebuffers, two kept and the dropped one retired with the frame (no stage drain).
+## Batches 3 and 4: con65_batch3, con66_batch4 (2026-12-02, Tokyo's start grid, 20-25 rotations a target)
+
+| A/B | Item | Render thread | fps | On lower |
+|---|---|---|---|---|
+| 417 | #84: a constant group written since its push pushed again without the compare (pgr3_push_no_compare) | **-1.4 %** | **+1.5 %** | 25/25 |
+| 415 | #120: the memexport buffer's bind recorded once per list (pgr3_memexport_bind_once) | -0.7 / -0.6 % | +0.8 / +0.6 % | 20/20, 22/25 |
+| 416 | #116: SMAA's blend target framebuffers, two kept and a dropped one retired with the frame (pgr3_smaa_framebuffer_retire) | 0.0 % | +0.9 % | the destroy drains 95 a 10 s in its off half, 0 in its on half |
+| 412 | #49: the tfetch3D mask | -0.3 / -0.1 % | +0.3 / +0.1 % | 17/20, 17/26 |
+| 410 | #64: the stage at 0x2A | +0.1 % | -0.1 % | 10/20: neutral twice, **off by default now** (pgr3_stage_priority 0) |
+
+All on (con66, the census off): the render thread **39.6-39.8 ms a frame**, **25.1-25.3 fps**, GPU 25.2 ms (the start:
+45.9 ms, 21.6 fps). The user's 40 ms aim is met on Tokyo's grid.
+
+The line profile (batch 3's build with BANJO_SWITCH_RENUT_DEBUG_INFO, -g for the renderer and plume; `tools/
+pgr3_profile_lines.py --by-line`): the fast path's own lines are ~100 at 0.5-2 % of its samples each (load latency on
+scattered state); WholeGeometryTry's largest is MeshObjectHit's first read of the mesh object (23 % of it: a table
+miss); PushFloatConstants' were the compare's two 64-byte loads (what 417 removes); FillTextures' are the slots' last
+answers and epochs. The render thread's own loop (4.6 %) is the ring's spin while it waits: idle, not busy.
+
+Batch 5 (con67, under test): #109 (A/B 418) the bound fetch entries kept while nothing they come from changed
+(pgr3_bound_fetch_keep).
 
 ## Every idea of the three tables
 

@@ -24,6 +24,9 @@ def main():
     ap.add_argument('--thread', default='renut render')
     ap.add_argument('--min-cpu', type=float, default=150.0)
     ap.add_argument('--top', type=int, default=40)
+    ap.add_argument('--by-line', action='store_true',
+                    help='add the samples up by the function\'s own source line (the outermost frame in it: where its '
+                         'inlined calls are made), not by address')
     a = ap.parse_args()
     out = subprocess.run([NM, '-n', '-C', '--defined-only', a.elf], capture_output=True, text=True).stdout
     addrs, names = [], []
@@ -57,6 +60,43 @@ def main():
     inside_n = sum(pcs.values())
     print('%d samples of the thread, %d (%.1f %%) in %s' % (total, inside_n, 100.0 * inside_n / max(1, total),
                                                             a.function))
+    if a.by_line:
+        # every sampled address at once (addr2line reads them from stdin), each address's frames up to a blank line
+        addrs_in = sorted(pcs)
+        out = subprocess.run([A2L, '-e', a.elf, '-f', '-C', '-i', '-a'], input='\n'.join('0x%x' % o for o in addrs_in),
+                             capture_output=True, text=True).stdout.split('\n')
+        by_line = collections.Counter()
+        what = {}
+        cur = None
+        frames = []
+
+        def flush():
+            if cur is not None and frames:
+                fn, loc = frames[-1]  # the outermost frame: the function's own line
+                inner = frames[0]
+                key = re.sub(r'.*[/\\]', '', loc)
+                by_line[key] += pcs[cur]
+                what.setdefault(key, collections.Counter())[re.sub(r'\(.*', '', inner[0]).split('::')[-1] + ' ' +
+                                                            re.sub(r'.*[/\\]', '', inner[1])] += pcs[cur]
+        i = 0
+        while i < len(out):
+            l = out[i]
+            if l.startswith('0x'):
+                flush()
+                cur = int(l, 16)
+                frames = []
+                i += 1
+                continue
+            if i + 1 < len(out) and l:
+                frames.append((l.replace('(anonymous namespace)::', ''), out[i + 1]))
+                i += 2
+                continue
+            i += 1
+        flush()
+        for key, n in by_line.most_common(a.top):
+            inner = ', '.join('%s %d' % (k, v) for k, v in what[key].most_common(2))
+            print('%5.1f%% %5d  %-22s %s' % (100.0 * n / max(1, inside_n), n, key, inner[:150]))
+        return
     top = pcs.most_common(a.top)
     if not top:
         return

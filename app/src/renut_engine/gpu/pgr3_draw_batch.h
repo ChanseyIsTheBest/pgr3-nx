@@ -25,6 +25,8 @@ enum Item : uint32_t {
                    //   (pgr3_capture_give_deferred)
   kMemExportOnce,  // #120 (A/B 415): the memexport buffer's bind recorded once per list (pgr3_memexport_bind_once)
   kSmaaRetire,     // #116 (A/B 416): SMAA's target framebuffers kept two and retired with the frame (pgr3_smaa_framebuffer_retire)
+  kPushNoCompare,  // #84 (A/B 417): written constant groups pushed without the compare (pgr3_push_no_compare)
+  kBoundFetchKeep, // #109 (A/B 418): the bound fetch entries kept while nothing they come from changed (pgr3_bound_fetch_keep)
   kItemCount
 };
 // The port's own A/B numbers (256-511; 401 is pgr3_resolve_layer_draw's): 410 + the item.
