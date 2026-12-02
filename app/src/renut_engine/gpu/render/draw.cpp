@@ -7,6 +7,9 @@
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 #include "renut_engine/gpu/pgr3_draw_batch.h"  // pgr3-nx (2026-12-02, the per-draw batch)
+#include "renut_engine/gpu/backend/render_thread.h"  // pgr3-nx (2026-12-02, #119): NoteDeferredReads
+#include <functional>
+#include <memory>
 #include "renut_engine/gpu/render/smaa.h"
 #include "renut_engine/gpu/render/ui_scale.h"  // banjo-nx (2026-10-21, internal resolution)  // banjo-nx (2026-10-21): banjo_renut_smaa
 
@@ -11083,10 +11086,74 @@ static size_t GuestReadablePrefix(const u8 *p, size_t len) {
   return done;
 }
 
+// pgr3-nx (2026-12-02, the per-draw batch's #119, pgr3_fills_off_thread / A/B 413): a kick's vertex conversions as one
+// piece of work for the ring cleaner's thread (QueueBackgroundReads): each fill's guest range, its readable vertices
+// (the render thread's GuestReadablePrefix, as before) and its elements, copied out of the render thread's lists.
+struct Pgr3FillJob {
+  struct Fill {
+    u32 host_stride, first_element, element_count;
+    const u8 *guest;
+    u32 stride, count, good, endian;  // good: the vertices converted (the rest zeros: an uncommitted page)
+    u8 *host;
+  };
+  std::vector<Fill> fills;
+  std::vector<HostVertexElement> elements;
+  void Run() const {
+    for (const Fill &f : fills) {
+      if (f.good)
+        ConvertVertices(elements.data() + f.first_element, f.element_count, f.host_stride, f.guest, f.stride, f.good,
+                        f.endian, f.host);
+      if (f.good < f.count) [[unlikely]]
+        std::memset(f.host + size_t(f.good) * f.host_stride, 0, size_t(f.count - f.good) * f.host_stride);
+    }
+  }
+};
+
 void FlushVertexFillsLocked() {
   ++g_flush_serial;  // banjo-nx: banjo_renut_exact_streams' intervals
   banjo::renut_gpu::CountKick();
   static uint32_t unreadable_logged = 0;  // dishonored-nx (2026-10-30; port 101)
+  // pgr3-nx (2026-12-02, #119): the conversions on the ring cleaner's thread (the render thread keeps the readable
+  // check, the log and the cache's bookkeeping, which reads no converted byte). Not with held export buffers (the list
+  // below releases them, and a fill may read one), nor in the store cards' verify form (it reads converted copies back).
+  if (!g_stream_fills.empty() && g_held_retired.empty() && !banjo::renut_gpu::StoreCardsVerifyOn() &&
+      ::pgr3::draw_batch::On(::pgr3::draw_batch::kFillsOffThread)) {
+    auto job = std::make_shared<Pgr3FillJob>();
+    job->fills.reserve(g_stream_fills.size());
+    static const bool redeem_off_thread = REXCVAR_GET(banjo_renut_stream_redeem);  // port 145, as below
+    for (const PendingStreamFill &f : g_stream_fills) {
+      const size_t bytes = size_t(f.count) * f.stride;
+      const size_t readable = GuestReadablePrefix(f.guest, bytes);
+      u32 good = f.count;
+      if (readable < bytes) [[unlikely]] {
+        good = f.stride ? u32(readable / f.stride) : 0u;
+        if (unreadable_logged < 16) {
+          ++unreadable_logged;
+          RGPU_WARN("[streams] vertex stream {} bytes not committed in guest memory past {} bytes: {} of {} vertices "
+                    "converted, the rest zeros (dishonored_renut_vertex_readable_check)",
+                    bytes, readable, good, f.count);
+        }
+      }
+      job->fills.push_back({f.host_stride, f.first_element, f.element_count, f.guest, f.stride, f.count, good,
+                            f.endian, f.host});
+      if (readable < bytes)
+        continue;  // (not tracked, as before)
+      if (f.cacheable)
+        TrackConvertedStream(f);
+      else if (redeem_off_thread && f.stride)
+        RedeemQuietStream(f);
+    }
+    job->elements.swap(g_fill_elements);  // (TrackConvertedStream read them above)
+    ::pgr3::draw_batch::Add(::pgr3::draw_batch::kFillsMoved, job->fills.size());
+    const uint64_t seq = QueueBackgroundReads([job] { job->Run(); });
+    if (seq)
+      render_thread::NoteDeferredReads(seq);
+    else
+      job->Run();
+    g_stream_fills.clear();
+  }
+  if (!g_stream_fills.empty())
+    ::pgr3::draw_batch::Add(::pgr3::draw_batch::kFillsKept, g_stream_fills.size());
   for (const PendingStreamFill &f : g_stream_fills) {
     // dishonored-nx (2026-10-30/31; port 101): a range with an uncommitted page: the vertices before the first such page
     // convert, the rest are zeros, and the stream is not cached.
@@ -12531,6 +12598,25 @@ void SetSampleMaskLocked(plume::RenderCommandList *cmd, const GuestDevice &devic
 #endif
 }
 
+// pgr3-nx (2026-12-02, the per-draw batch's #120, pgr3_memexport_bind_once / A/B 415): the memexport buffer's bind
+// (storage slot 14) recorded only when the buffer or the command list changed. Every draw recorded it into the stage's
+// stream, where plume found it bound already (Deko3DBindMemExport compares) and did nothing: plume clears the slot only
+// at a list's begin(), and nothing else writes slot 14, so the bind stays while the list (s.list_generation) and the
+// buffer are the same. Off: recorded at every draw, as before.
+void BindMemExportOnce(plume::RenderCommandList *cmd, const plume::RenderBuffer *buffer) {
+  static const plume::RenderBuffer *bound = nullptr;
+  static const plume::RenderCommandList *bound_cmd = nullptr;
+  static uint64_t bound_list = ~uint64_t(0);
+  const uint64_t list = State().list_generation;
+  if (bound == buffer && bound_cmd == cmd && bound_list == list &&
+      ::pgr3::draw_batch::On(::pgr3::draw_batch::kMemExportOnce))
+    return;
+  banjo::renut_gpu::record::BindMemExport(cmd, buffer);
+  bound = buffer;
+  bound_cmd = cmd;
+  bound_list = list;
+}
+
 // pgr3-nx (2026-12-02, the per-draw batch's census, pgr3_draw_census): how many fast draws change no device field since
 // the draw before (#44, an express path's share), and of those how many continue the draw before's range with the same
 // list primitive, index buffer and base, one instance (#26: one GPU draw could take both), and also with no float
@@ -12911,6 +12997,9 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   const bool check_index = exports_pending && call.indexed && (!export_generation_same || !f.export_index_ok ||
                                                                (fields & kFieldIndex));
   const bool check_textures = exports_pending && (!export_generation_same || !f.export_textures_ok || textures_inputs);
+  // pgr3-nx (2026-12-02): pgr3_fast_slot_prefetch (off: con63_batch1 measured these prefetches +2.4 % render thread
+  // on PGR3's grid) decides the three prefetch blocks below with A/B 178's half.
+  const bool slot_prefetch = ab != 178 && ::pgr3::draw_batch::S().fast_slot_prefetch;
   if (textures_inputs || check_textures || verify) {
     for (u32 bits = texture_mask; bits; bits &= bits - 1) {
       const u32 r = u32(std::countr_zero(bits));
@@ -12918,7 +13007,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       // banjo-nx (round 4, ARM): the header and the memo entry FillTextures reads for the slot, fetched now.
       // banjo-nx (2026-10-27, Phase A): the slot's object's answer lines instead, when the recording gave it.
       // banjo-nx (2026-11-21): A/B 178's off half, none of these, the headers' below nor the pipeline entry's.
-      if (ab == 178) {
+      if (!slot_prefetch) {
       } else if (textures_inputs && r < d3d::kTextureFetchSlots && g_draw_resources &&
                  ((g_draw_resources->mask >> r) & 1)) {
         __builtin_prefetch(reinterpret_cast<const char *>(g_draw_resources->slot[r]) + 64);
@@ -12937,7 +13026,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // headers, below).
   const u32 tex_slots_mask = texture_mask & ((1u << d3d::kTextureFetchSlots) - 1u);
   const bool tex_objects = memo_on_objects(g_draw_resources) && (g_draw_resources->mask & tex_slots_mask) == tex_slots_mask;
-  if (!textures_inputs && !tex_objects && ab != 178) {
+  if (!textures_inputs && !tex_objects && slot_prefetch) {
     for (u32 bits = tex_slots_mask; bits; bits &= bits - 1) {
       const u32 va = f.texture_va[std::countr_zero(bits)];
       if (const auto *header = va ? GuestPtr<const d3d::BaseTexture>(va) : nullptr)
@@ -12947,7 +13036,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   // banjo-nx (round 4, ARM): the pipeline cache's entry this draw most likely reads (its tag with the draw before's
   // alpha test and render-state epoch), fetched now.
   if ((entries_changed || (fields & (kFieldBools | kFieldDest | kFieldViewPackets | kFieldDecl)) || targets_changed) &&
-      ab != 178) {
+      slot_prefetch) {
     const ShaderCacheEntry *const guess_ps = depth_only ? nullptr : (device_ps ? device_ps->entry : nullptr);
     const u32 guess_misc = call.primitive | u32(geometry.per_instance) << 8 | f.alpha_test_func << 9 |
                            u32(ab) << 16;
@@ -13372,7 +13461,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
     memexport_address = memexport->getDeviceAddress();
   }
   SetShared(sc, sc.memexport_address, memexport_address);
-  banjo::renut_gpu::record::BindMemExport(cmd, memexport);
+  BindMemExportOnce(cmd, memexport);  // pgr3-nx (2026-12-02, #120)
   PushSharedConstants(cmd, sc);
   // Port 458 (the cache-key audit, gap 2): the buffer's fetch slot lines are this draw's now, not the zeros
   // DrawStateLocked's fetch_slots_skip takes them for (it would leave them unpushed and drop their dirty marks).
@@ -17211,7 +17300,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
 #if defined(PLUME_DEKO3D)
   // banjo-nx (deko3d renderer): the deko3d shaders write memexport through a binding of the buffer itself.
   if (memexport && IsDeko3D())
-    banjo::renut_gpu::record::BindMemExport(s.command_list, memexport);
+    BindMemExportOnce(s.command_list, memexport);  // pgr3-nx (2026-12-02, #120)
 #endif
   UploadAllocation sc_alloc;
   if (pushed) {

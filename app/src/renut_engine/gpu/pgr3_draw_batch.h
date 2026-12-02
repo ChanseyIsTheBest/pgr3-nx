@@ -20,6 +20,11 @@ enum Item : uint32_t {
   kStagePriority,  // #64 (A/B 410): the deko3d command stage above the game's Audio Worker on core 3 (pgr3_stage_priority)
   kKickInStream,   // #11 (A/B 411): a kick's list ended and submitted by the stage in stream order (pgr3_kick_in_stream)
   kFetch3dOnce,    // #49 (A/B 412): the tfetch3D slots' mask made at a shader change only (pgr3_fetch3d_mask_once)
+  kFillsOffThread, // #119 (A/B 413): the kick's vertex conversions on the ring cleaner's thread (pgr3_fills_off_thread)
+  kGiveDeferred,   // #80 (A/B 414): the render thread's capture give-backs sized and sorted by the taking thread
+                   //   (pgr3_capture_give_deferred)
+  kMemExportOnce,  // #120 (A/B 415): the memexport buffer's bind recorded once per list (pgr3_memexport_bind_once)
+  kSmaaRetire,     // #116 (A/B 416): SMAA's target framebuffers kept two and retired with the frame (pgr3_smaa_framebuffer_retire)
   kItemCount
 };
 // The port's own A/B numbers (256-511; 401 is pgr3_resolve_layer_draw's): 410 + the item.
@@ -29,6 +34,9 @@ struct Switches {
   bool on[kItemCount] = {};
   int stage_priority = 0;  // kStagePriority's priority (0: the key off)
   bool census = false;
+  // pgr3_fast_slot_prefetch: the fast path's texture-slot, header and pipeline-entry prefetches (banjo-nx's A/B 178),
+  // off for PGR3: con63_batch1 measured them +2.4 % render thread (0 of 5 windows lower).
+  bool fast_slot_prefetch = false;
 };
 extern Switches g_switches;
 extern std::atomic<bool> g_ready;
@@ -60,6 +68,8 @@ enum Count : uint32_t {
   kKicksInStream,     // #11: kick lists ended in the stage's stream (no render-thread drain)
   kKicksDrained,      // #11: kick lists ended after a drain (the item off, or the list not the stage's)
   kStagePrioritySet,  // #64: the stage's priority changes made (one at each half switch)
+  kFillsMoved,        // #119: vertex fills converted on the ring cleaner's thread
+  kFillsKept,         // #119: vertex fills converted on the render thread (the item off, held exports, verify)
   kCountCount
 };
 extern uint64_t g_count[kCountCount];

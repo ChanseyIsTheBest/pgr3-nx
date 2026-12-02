@@ -336,8 +336,11 @@ struct PendingFence {
   u32 completion_va;
   u32 fence;
   uint64_t after_callback;
+  uint64_t after_reads = 0;  // pgr3-nx (2026-12-02, #119): the deferred reads it waits for (NoteDeferredReads)
 };
 std::vector<PendingFence> g_pending_fences;
+// pgr3-nx (2026-12-02, #119): the deferred reads handed over and done (under g_mutex).
+uint64_t g_reads_wanted = 0, g_reads_done = 0;
 
 // Requires g_mutex.
 void WriteFence(u32 completion_va, u32 fence) {
@@ -1316,10 +1319,11 @@ void QueueFenceCompletion(u32 completion_va, u32 fence, uint64_t after_callback)
     {
       std::lock_guard lock(g_mutex);
       // Fences complete in order: behind one still waiting, this one waits too.
-      if (g_pending_fences.empty() && after_callback <= g_callbacks_run)
+      // pgr3-nx (2026-12-02, #119): and after the reads handed to another thread before it.
+      if (g_pending_fences.empty() && after_callback <= g_callbacks_run && g_reads_done >= g_reads_wanted)
         WriteFence(completion_va, fence);
       else
-        g_pending_fences.push_back({completion_va, fence, after_callback});
+        g_pending_fences.push_back({completion_va, fence, after_callback, g_reads_wanted});
       wake = g_done_waiters > 0 || DoneNotifyAll();  // banjo-nx (from sa2-nx)
     }
     if (wake)
@@ -1346,20 +1350,42 @@ uint64_t CallbacksReached() {
   return g_callbacks_reached;
 }
 
+// The pending fences whose callbacks have run and whose deferred reads are done, in order (under g_mutex).
+void WritePendingFencesLocked() {
+  size_t written = 0;
+  for (; written < g_pending_fences.size(); ++written) {
+    const PendingFence &p = g_pending_fences[written];
+    if (p.after_callback > g_callbacks_run || p.after_reads > g_reads_done)  // pgr3-nx (#119): the reads too
+      break;
+    WriteFence(p.completion_va, p.fence);
+  }
+  g_pending_fences.erase(g_pending_fences.begin(), g_pending_fences.begin() + written);
+}
+
 void CallbacksRun(uint64_t seq) {
   bool wake;
   {
     std::lock_guard lock(g_mutex);
     g_callbacks_run = std::max(g_callbacks_run, seq);
-    size_t written = 0;
-    for (; written < g_pending_fences.size(); ++written) {
-      const PendingFence &p = g_pending_fences[written];
-      if (p.after_callback > g_callbacks_run)
-        break;
-      WriteFence(p.completion_va, p.fence);
-    }
-    g_pending_fences.erase(g_pending_fences.begin(), g_pending_fences.begin() + written);
+    WritePendingFencesLocked();
     wake = g_done_waiters > 0 || DoneNotifyAll();  // banjo-nx (from sa2-nx)
+  }
+  if (wake)
+    g_done_cv.notify_all();
+}
+
+// pgr3-nx (2026-12-02, #119): render_thread.h.
+void NoteDeferredReads(uint64_t seq) {
+  std::lock_guard lock(g_mutex);
+  g_reads_wanted = std::max(g_reads_wanted, seq);
+}
+void DeferredReadsDone(uint64_t seq) {
+  bool wake;
+  {
+    std::lock_guard lock(g_mutex);
+    g_reads_done = std::max(g_reads_done, seq);
+    WritePendingFencesLocked();
+    wake = g_done_waiters > 0 || DoneNotifyAll();
   }
   if (wake)
     g_done_cv.notify_all();
@@ -1517,7 +1543,8 @@ void Drain() {
   const uint64_t target = LockfreeOn() ? g_enqueue.load(std::memory_order_acquire) : g_items_queued;
   WakeForWaitLocked();  // banjo-nx (from sa2-nx) (banjo_renut_wake_batch)
   ++g_done_waiters;  // banjo-nx (from sa2-nx) (banjo_renut_done_notify_waiters)
-  g_done_cv.wait(lock, [target] { return !g_running || g_items_done >= target; });
+  // pgr3-nx (2026-12-02, #119): and every read handed to another thread by then.
+  g_done_cv.wait(lock, [target] { return !g_running || (g_items_done >= target && g_reads_done >= g_reads_wanted); });
   --g_done_waiters;
 }
 

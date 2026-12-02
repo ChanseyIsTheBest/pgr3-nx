@@ -607,6 +607,12 @@ renut_ambient_occlusion = "Half"
 
 banjo_xma_frame_cache = false
 msaa_level = 1
+# pgr3-nx (2026-12-02, the per-draw batch's console A/B con63_batch1, Tokyo's start grid): two exact items that
+# cost PGR3's render thread more than they save (A/B 82 +1.7 %, A/B 232 +0.9 %, the on half slower in every
+# window; docs/pgr3-draw-batch.md). Same pixels either way. (pgr3_fast_slot_prefetch, A/B 178, +2.4 %, is off
+# by default in the NRO.)
+banjo_renut_small_captures = false
+blur_renut_whole_repeat = false
 
 [input_p1]
 a = ""

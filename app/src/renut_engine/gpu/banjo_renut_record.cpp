@@ -123,6 +123,7 @@ REXCVAR_DECLARE(bool, banjo_cpu_verify);
 extern "C" int RexSwitchSystemCore(void);
 extern "C" bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
 extern "C" unsigned RexSwitchProcessCoreMask(void);  // port 440
+extern char _start;  // pgr3-nx (#116's log): the image base (libnx's __start__ is an absolute 0)
 #endif
 
 namespace banjo::renut_gpu::record {
@@ -1146,6 +1147,32 @@ void BeforeDestroyHook() {
     busy = g_played != g_published;
   }
   if (busy) {
+    // pgr3-nx (2026-12-02, the per-draw batch's #116): con63_batch1 had one such drain a frame (216 a 10 s on Tokyo's
+    // grid), which with kicks in the stream (A/B 411) waits for the stage's whole backlog. The first ones' frame chains
+    // (the destructor that called this, then its callers) as image offsets, to find the object a frame destroys.
+    static uint32_t chains_logged = 0;
+    if (chains_logged < 12) [[unlikely]] {
+      ++chains_logged;
+#if REX_PLATFORM_SWITCH
+      const uint64_t base = reinterpret_cast<uint64_t>(&_start);  // the image base (global scope, above)
+#else
+      const uint64_t base = 0;
+#endif
+      std::string chain;
+      const uint64_t *fp = static_cast<const uint64_t *>(__builtin_frame_address(0));
+      for (int depth = 0; depth < 8 && fp; ++depth) {
+        const uint64_t ret = fp[1];
+        if (!ret)
+          break;
+        chain += ret >= base && ret - base < (uint64_t(256) << 20) ? fmt::format(" image+0x{:x}", ret - base)
+                                                                  : fmt::format(" 0x{:x}", ret);
+        const uint64_t *next = reinterpret_cast<const uint64_t *>(fp[0]);
+        if (next <= fp)  // the chain goes up the stack
+          break;
+        fp = next;
+      }
+      REXLOG_INFO("[renut] pgr3 #116: a destructor drained the stage (with work pending): frame chain{}", chain);
+    }
     g_recorder.Drain();
     g_destroy_drains.fetch_add(1, std::memory_order_relaxed);
   }

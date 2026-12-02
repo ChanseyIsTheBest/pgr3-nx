@@ -16,6 +16,8 @@
 #include <system_error>
 #include <vector>
 #include <algorithm>  // blur-nx (2026-11-17, audit #4): std::max
+#include <functional>  // pgr3-nx (2026-12-02, #119): the ring cleaner's work
+#include <set>
 #include <atomic>
 #include <chrono>  // banjo-nx (2026-10-20): banjo_deko3d_latency_trim
 #include <string>
@@ -745,33 +747,46 @@ public:
     std::lock_guard lock(mutex_);
     Start();
     for (const UploadRing::Range &r : ranges)
-      queue_.push_back({r, ++last_ticket_});
+      queue_.push_back({r, ++last_ticket_, {}, 0, work_issued_});
     const uint64_t ticket = last_ticket_;
     cv_.notify_one();
     return ticket;
   }
 
+  // pgr3-nx (2026-12-02, the per-draw batch's #119, pgr3_fills_off_thread): work queued with the ranges (the kick's
+  // vertex conversions, which write upload memory): run by the cleaner thread, or by a Wait that takes it, in queue
+  // order; a range queued after it is cleaned only once every work queued before the range is done (whoever runs
+  // either). Returns the work's number (from 1, the render thread's NoteDeferredReads), whose completion is reported to
+  // the render thread in order (DeferredReadsDone).
+  uint64_t EnqueueWork(std::function<void()> &&work) {
+    std::lock_guard lock(mutex_);
+    Start();
+    const uint64_t seq = ++work_issued_;
+    queue_.push_back({UploadRing::Range{}, ++last_ticket_, std::move(work), seq, work_issued_ - 1});
+    cv_.notify_one();
+    return seq;
+  }
+
   // Every range up to 'ticket' (all of them for UINT64_MAX) is clean: those not started are cleaned here, and one the
   // thread is cleaning is waited for. (Tickets are in order: a range up to 'ticket' is queued, being cleaned, or done.)
+  // pgr3-nx (#119): work up to 'ticket' is done too (taken here, or waited for).
   void Wait(uint64_t ticket) {
     std::unique_lock lock(mutex_);
     if (ticket == UINT64_MAX)
       ticket = last_ticket_;
     for (;;) {
       while (!queue_.empty() && queue_.front().ticket <= ticket) {
-        const Job job = queue_.front();
+        Job job = std::move(queue_.front());
         queue_.pop_front();
-        lock.unlock();
-        Clean(job.range);
-        banjo::renut_gpu::CountKickSubmit(2);
-        lock.lock();
+        RunJobLocked(job, lock, 2);
       }
       if (working_ == 0 || working_ > ticket)
         return;
       // sasrt-nx (2026-11-11, port 80, sasrt_ring_cleaner_take_over): the range in progress cleaned here too; every range
       // up to 'ticket' is then clean (the queue's were taken above; a later job of the thread has a later ticket).
+      // pgr3-nx (#119): not work, and not a range still waiting for work queued before it.
       static const bool take_over = REXCVAR_GET(sasrt_ring_cleaner_take_over);
-      if (take_over) {
+      if (take_over && !working_is_work_ && working_after_work_ <= work_done_) {
         const UploadRing::Range r = working_range_;
         lock.unlock();
         Clean(r);
@@ -787,7 +802,38 @@ private:
   struct Job {
     UploadRing::Range range;
     uint64_t ticket;
+    std::function<void()> work;  // pgr3-nx (#119): work instead of a range
+    uint64_t work_seq;           // its number (work only)
+    uint64_t after_work;         // the work queued before this job: done before it runs
   };
+
+  // pgr3-nx (#119): a job taken from the queue, run with mutex_ held at entry and exit ('counter': CountKickSubmit's).
+  void RunJobLocked(Job &job, std::unique_lock<std::mutex> &lock, int counter) {
+    if (job.after_work > work_done_) {
+      render_thread::WaitScope wait;  // (counted only on the render thread)
+      done_cv_.wait(lock, [&] { return work_done_ >= job.after_work; });
+    }
+    if (job.work) {
+      lock.unlock();
+      job.work();
+      lock.lock();
+      work_finished_.insert(job.work_seq);
+      while (!work_finished_.empty() && *work_finished_.begin() == work_done_ + 1) {
+        work_finished_.erase(work_finished_.begin());
+        ++work_done_;
+      }
+      const uint64_t done = work_done_;
+      done_cv_.notify_all();
+      lock.unlock();
+      render_thread::DeferredReadsDone(done);
+      lock.lock();
+      return;
+    }
+    lock.unlock();
+    Clean(job.range);
+    banjo::renut_gpu::CountKickSubmit(counter);
+    lock.lock();
+  }
 
   static void Clean(const UploadRing::Range &r) {
     const plume::RenderRange range(r.begin, r.end);
@@ -823,14 +869,13 @@ private:
     for (;;) {
       cv_.wait(lock, [this] { return !queue_.empty(); });
       follow();
-      const Job job = queue_.front();
+      Job job = std::move(queue_.front());
       queue_.pop_front();
       working_ = job.ticket;
       working_range_ = job.range;  // port 80: a waiting submit may clean it too (sasrt_ring_cleaner_take_over)
-      lock.unlock();
-      Clean(job.range);
-      banjo::renut_gpu::CountKickSubmit(1);
-      lock.lock();
+      working_is_work_ = bool(job.work);  // pgr3-nx (#119)
+      working_after_work_ = job.after_work;
+      RunJobLocked(job, lock, 1);
       working_ = 0;
       done_cv_.notify_all();
     }
@@ -849,6 +894,10 @@ private:
   uint64_t last_ticket_ = 0, working_ = 0;  // working_: the ticket of the range being cleaned, 0 for none
   UploadRing::Range working_range_{};        // port 80: the range being cleaned (valid while working_ != 0)
   bool started_ = false;
+  // pgr3-nx (#119): work numbered from 1; done: every number up to work_done_ (work_finished_: done out of order).
+  uint64_t work_issued_ = 0, work_done_ = 0, working_after_work_ = 0;
+  std::set<uint64_t> work_finished_;
+  bool working_is_work_ = false;
 };
 
 bool UseRingCleaner() {
@@ -1457,6 +1506,13 @@ void Video::NotePresentingSwap(uint64_t swap) {
 
 std::string Video::LatencyTrimReport() {
   return detail::LatencyTrimReport();  // atomics: no lock (the game thread's report)
+}
+
+// pgr3-nx (2026-12-02, the per-draw batch's #119): video.h.
+uint64_t QueueBackgroundReads(std::function<void()> &&work) {
+  if (!detail::UseRingCleaner())
+    return 0;
+  return detail::RingCleaner::Instance().EnqueueWork(std::move(work));
 }
 
 void Video::KickLocked() {

@@ -4,6 +4,7 @@
 #include "renut_engine/gpu/backend/queued.h"
 #include <rex/latched_switch.h>  // port 459
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
+#include "renut_engine/gpu/pgr3_draw_batch.h"  // pgr3-nx (2026-12-02): #80, the deferred give-backs
 #include "renut_engine/gpu/ssasr_host50.h"  // ssasr-nx (2026-11-26, batch 4)
 #include "renut_engine/gpu/backend/latched_switch.h"  // ssasr-nx (2026-11-27, loads batch L107)
 #include "renut_engine/gpu/backend/delta_layout_guard.h"  // port 391 (2026-11-28)
@@ -279,29 +280,36 @@ public:
   enum class BigNeed { kAny, kState, kVertices };
   DrawCapture *TakeBig(BigNeed need = BigNeed::kAny) {
     if (::ssasr::host50::On(::ssasr::host50::N(23))) {
-      std::lock_guard lock(mutex_);
-      if (!big_.empty()) {
-        if (need != BigNeed::kAny) {
-          const size_t last = big_.size() - 1;
-          for (size_t k = 0, i = big_.size(); k < 8 && i > 0; ++k) {
-            --i;
-            const DrawCapture &c = *big_[i];
-            if (need == BigNeed::kState ? c.state.capacity() >= d3d::kDeviceSnapshotSize
-                                        : c.vertices.capacity() >= 4096) {
-              if (i != last) {
-                std::swap(big_[i], big_[last]);
-                std::swap(big_held_[i], big_held_[last]);
+      std::vector<DrawCapture *> doomed;  // pgr3-nx (#80): the returned captures the pool does not keep
+      DrawCapture *capture = nullptr;
+      {
+        std::lock_guard lock(mutex_);
+        AbsorbReturnedLocked(doomed);  // pgr3-nx (2026-12-02, #80)
+        if (!big_.empty()) {
+          if (need != BigNeed::kAny) {
+            const size_t last = big_.size() - 1;
+            for (size_t k = 0, i = big_.size(); k < 8 && i > 0; ++k) {
+              --i;
+              const DrawCapture &c = *big_[i];
+              if (need == BigNeed::kState ? c.state.capacity() >= d3d::kDeviceSnapshotSize
+                                          : c.vertices.capacity() >= 4096) {
+                if (i != last) {
+                  std::swap(big_[i], big_[last]);
+                  std::swap(big_held_[i], big_held_[last]);
+                }
+                break;
               }
-              break;
             }
           }
+          capture = big_.back();
+          big_.pop_back();
+          DropHeldLocked(big_held_, 1);
+          Fresh(*capture);  // L93
         }
-        DrawCapture *capture = big_.back();
-        big_.pop_back();
-        DropHeldLocked(big_held_, 1);
-        Fresh(*capture);  // L93
-        return capture;
       }
+      DeleteDoomed(doomed);
+      if (capture)
+        return capture;
     }
     return Take();
   }
@@ -328,7 +336,14 @@ public:
     if (CaptureBatchesOn() && chain_locked) {
       std::vector<DrawCapture *> &taken = chain_taken_;
       if (taken.empty()) {
-        std::lock_guard lock(mutex_);
+        std::vector<DrawCapture *> doomed;  // pgr3-nx (#80)
+        std::unique_lock lock(mutex_);
+        AbsorbReturnedLocked(doomed);  // pgr3-nx (2026-12-02, #80)
+        if (!doomed.empty()) [[unlikely]] {  // (deleted with the lock let go: the frees take the malloc lock)
+          lock.unlock();
+          DeleteDoomed(doomed);
+          lock.lock();
+        }
         const size_t n = std::min(kBatch, free_.size());
         taken.assign(free_.end() - std::ptrdiff_t(n), free_.end());
         free_.resize(free_.size() - n);
@@ -360,14 +375,21 @@ public:
       return new DrawCapture();
     }
     {
-      std::lock_guard lock(mutex_);
-      if (!free_.empty()) {
-        DrawCapture *capture = free_.back();
-        free_.pop_back();
-        DropHeldLocked(free_held_, 1);
-        Fresh(*capture);  // L93
-        return capture;
+      std::vector<DrawCapture *> doomed;  // pgr3-nx (#80)
+      DrawCapture *capture = nullptr;
+      {
+        std::lock_guard lock(mutex_);
+        AbsorbReturnedLocked(doomed);  // pgr3-nx (2026-12-02, #80)
+        if (!free_.empty()) {
+          capture = free_.back();
+          free_.pop_back();
+          DropHeldLocked(free_held_, 1);
+          Fresh(*capture);  // L93
+        }
       }
+      DeleteDoomed(doomed);
+      if (capture)
+        return capture;
     }
     g_pool_new.fetch_add(1, std::memory_order_relaxed);  // ssasr-nx (the malloc census)
     return new DrawCapture();
@@ -389,12 +411,25 @@ public:
       const bool binding_reset = ::rex::LatchedFlag(binding_reset_latch, [&] { return bool(REXCVAR_GET(deadpool_capture_binding_reset)); });
       if (binding_reset)
         capture->binding = 0;  // deadpool-nx: an undrawn capture's LastBindingOf answer
-      capture->held = HeldBytes(*capture);  // its lines are this thread's now: not read again under the lock
       if (CaptureBatchesOn() && render_thread) {
         std::vector<DrawCapture *> &given = render_given_;
         given.push_back(capture);
         if (given.size() < kBatch)
           return;
+        // pgr3-nx (2026-12-02, the per-draw batch's #80, pgr3_capture_give_deferred / A/B 414): the batch handed to the
+        // pool as it is (one swap under the lock); the thread that next takes from the pool sizes and sorts it
+        // (AbsorbReturnedLocked). Off: sized and sorted here, as before.
+        if (::pgr3::draw_batch::On(::pgr3::draw_batch::kGiveDeferred)) {
+          std::lock_guard lock(mutex_);
+          if (returned_.empty())
+            returned_.swap(given);
+          else
+            returned_.insert(returned_.end(), given.begin(), given.end());
+          given.clear();
+          return;
+        }
+        for (DrawCapture *c : given)
+          c->held = HeldBytes(*c);  // (pgr3-nx: here for the batch, no longer at each give-back)
         const bool small = SmallCapturesOn();  // its guard and the A/B word read once, not under the lock a capture
         {
           std::lock_guard lock(mutex_);
@@ -411,6 +446,7 @@ public:
         given.clear();
         return;
       }
+      capture->held = HeldBytes(*capture);  // its lines are this thread's now: not read again under the lock
       const bool small = SmallCapturesOn();
       {
         std::lock_guard lock(mutex_);
@@ -442,6 +478,29 @@ private:
     return v;
   }
   static constexpr size_t kBatch = 32;      // banjo-nx (from sa2-nx): captures a thread takes or gives back at once
+
+  // pgr3-nx (2026-12-02, #80, pgr3_capture_give_deferred): the render thread's batches handed back as they are (under
+  // mutex_), sized and sorted into the lists by the next taking thread; those the pool does not keep go to 'doomed',
+  // which the caller deletes once the lock is let go (the frees take the malloc lock).
+  std::vector<DrawCapture *> returned_;
+  void AbsorbReturnedLocked(std::vector<DrawCapture *> &doomed) {
+    if (returned_.empty()) [[likely]]
+      return;
+    const bool small = SmallCapturesOn();
+    for (DrawCapture *c : returned_) {
+      c->held = HeldBytes(*c);
+      if (!KeepLocked(c, small))
+        doomed.push_back(c);
+    }
+    returned_.clear();
+  }
+  static void DeleteDoomed(std::vector<DrawCapture *> &doomed) {
+    for (DrawCapture *c : doomed) {
+      g_pool_deleted.fetch_add(1, std::memory_order_relaxed);  // ssasr-nx (the malloc census)
+      delete c;
+    }
+    doomed.clear();
+  }
 
   static u32 HeldBytes(const DrawCapture &c) {
     return u32(sizeof(DrawCapture) + c.state.capacity() + c.vertices.capacity() + c.indices.capacity() +

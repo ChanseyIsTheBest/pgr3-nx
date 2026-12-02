@@ -24,6 +24,8 @@
 // edges", "SMAA weights", "SMAA blend"). The same pixels each time: banjo_renut_diag_smaa_compare_s also runs SMAA itself
 // in its frames (its own edge detection, the full-screen weights and blending) and counts the pixels where they differ.
 #include "renut_engine/gpu/render/smaa.h"
+#include "renut_engine/gpu/backend/video.h"  // pgr3-nx (2026-12-02, #116): Video::RetireLocked
+#include "renut_engine/gpu/pgr3_draw_batch.h"
 
 #include <bit>
 #include <chrono>
@@ -124,6 +126,13 @@ struct Smaa {
   const HostSurface *target_surface = nullptr;
   uint64_t target_generation = 0;
   std::unique_ptr<plume::RenderFramebuffer> target_framebuffer;
+  // pgr3-nx (2026-12-02, the per-draw batch's #116, pgr3_smaa_framebuffer_retire / A/B 416): the one before it, kept
+  // (the blend's target comes back), and the framebuffers dropped retired with the frame (Video::RetireLocked), not
+  // destroyed at once: a destructor on the render thread with the command stage holding work drains the stage (con64:
+  // one such wait a frame, from here). Off: one, destroyed when replaced, as before.
+  const HostSurface *target_surface2 = nullptr;
+  uint64_t target_generation2 = 0;
+  std::unique_ptr<plume::RenderFramebuffer> target_framebuffer2;
   uint64_t last_frame = UINT64_MAX;
   // banjo_renut_diag_smaa_compare_s: the full-screen passes (no mask) into check textures, made on first use.
   std::unique_ptr<plume::RenderShader> check_edge_ps;
@@ -133,6 +142,17 @@ struct Smaa {
   std::unique_ptr<plume::RenderFramebuffer> check_edges_framebuffer, check_weights_framebuffer, check_framebuffer;
 };
 Smaa g_smaa;
+
+// pgr3-nx (2026-12-02, #116): the blend's target framebuffers dropped (the pass textures made again): retired with the
+// frame when pgr3_smaa_framebuffer_retire is on (no stage drain), else destroyed now, as before.
+void DropTargetFramebuffers(Smaa &m) {
+  for (std::unique_ptr<plume::RenderFramebuffer> *fb : {&m.target_framebuffer, &m.target_framebuffer2}) {
+    if (::pgr3::draw_batch::On(::pgr3::draw_batch::kSmaaRetire))
+      Video::RetireLocked(std::move(*fb));
+    fb->reset();
+  }
+  m.target_surface = m.target_surface2 = nullptr;
+}
 
 // The transitions of one point of the passes, recorded as one barriers() call.
 struct Barriers {
@@ -338,7 +358,7 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
       m.mask.Release();
       m.edge_framebuffer.reset();
       m.weights_framebuffer.reset();
-      m.target_framebuffer.reset();
+      DropTargetFramebuffers(m);  // pgr3-nx (#116): both, the kept one too
       m.width = m.height = 0;
       m.retry_frame = TextureFrameLocked() + 60;
       static uint32_t retry_logged = 0;
@@ -349,7 +369,7 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
     }
     m.edge_framebuffer = MakeFramebuffer(s, {m.edges.texture.get(), m.src.texture.get()}, m.mask.texture.get());
     m.weights_framebuffer = MakeFramebuffer(s, {m.weights.texture.get()}, m.mask.texture.get());
-    m.target_framebuffer.reset();
+    DropTargetFramebuffers(m);  // pgr3-nx (#116): both, the kept one too
     if (!m.edge_framebuffer || !m.weights_framebuffer)
       return Fail("its framebuffers");
     RGPU_INFO("[smaa] textures made for {}x{} (format {})", width, height, uint32_t(surface->format));
@@ -365,6 +385,21 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
       return Fail("its pipelines for the target's format");
   }
   if (m.target_surface != surface || m.target_generation != surface->generation || !m.target_framebuffer) {
+    const bool keep = ::pgr3::draw_batch::On(::pgr3::draw_batch::kSmaaRetire);  // pgr3-nx (2026-12-02, #116)
+    if (keep && m.target_framebuffer2 && m.target_surface2 == surface && m.target_generation2 == surface->generation) {
+      std::swap(m.target_framebuffer, m.target_framebuffer2);  // the one before is this target's
+      std::swap(m.target_surface, m.target_surface2);
+      std::swap(m.target_generation, m.target_generation2);
+      return true;
+    }
+    if (keep) {
+      Video::RetireLocked(std::move(m.target_framebuffer2));  // (with the frame: no stage drain)
+      m.target_framebuffer2 = std::move(m.target_framebuffer);
+      m.target_surface2 = m.target_surface;
+      m.target_generation2 = m.target_generation;
+    } else {
+      m.target_framebuffer2.reset();
+    }
     m.target_framebuffer = MakeFramebuffer(s, {surface->texture.get()}, m.mask.texture.get());
     m.target_surface = surface;
     m.target_generation = surface->generation;

@@ -144,6 +144,10 @@ banjo_renut_blend_skip = false
 # pgr3-nx (2026-12-02, the user's flashing LODs; blur-nx's tree fix): alpha to coverage at MSAA 1x as the GPU dithers it.
 banjo_renut_alpha_to_mask_test = false
 banjo_deko3d_a2c_dither = true
+# pgr3-nx (2026-12-02, con63_batch1 on Tokyo's grid): two exact items that cost PGR3's render thread more than they save
+# (A/B 82 +1.7 %, A/B 232 +0.9 %, the on half slower in every window). Same pixels either way.
+banjo_renut_small_captures = false
+blur_renut_whole_repeat = false
 banjo_renut_depth_words_stencil = true
 banjo_renut_half_pixel_offset = true
 banjo_renut_point_minmax_radius = true

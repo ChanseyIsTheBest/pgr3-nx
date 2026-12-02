@@ -82,6 +82,28 @@ still run the game's copy (8 % of a core in the load window): a native for a str
 | 117 | The inflate native for a stream in progress (the Main XThread's streaming loads, sub_821A0548's Z_FULL_FLUSH calls): a host z_stream kept per guest state, the guest's state marked as the host's while it runs, its fields written at each return as 1.2.1 writes them |
 | 118 | #44's express path: 35.9 % of the fast draws change no field: a path that skips every field test for them |
 
+## Batch 2: con64_batch2 (2026-12-02, Tokyo's start grid, 6 targets, 17 rotations each)
+
+The user: "lets reduce render thread ideally i want down to 33ms but aim for 40ms". In this build 178 (the new key
+`pgr3_fast_slot_prefetch`, off), 82 (`banjo_renut_small_captures`) and 232 (`blur_renut_whole_repeat`) are off for
+PGR3 (app/pgr3_switch_defaults.toml and the generated tomls). The control moved -0.06 %: differences of 0.3 % are real.
+
+| A/B | Item | Render thread | fps | On lower |
+|---|---|---|---|---|
+| 413 | #119: the kick's vertex conversions on the ring cleaner's thread (core 2); the kick's fence written only once they are done, Drain waits for them | **-4.8 %** | **+5.1 %** | 17/17 |
+| 411 | #11: kick lists ended and submitted by the stage | -1.2 % | **+5.0 %** | 17/17 |
+| 414 | #80: capture give-backs sized and sorted by the taking thread | -1.1 % | +1.1 % | 17/17 |
+| 410 | #64: the stage above the Audio Worker | +0.2 % | +0.5 % | 3/16 |
+| 412 | #49: the tfetch3D mask | 0.0 % | 0.0 % | 12/17 |
+
+All on: the render thread **42.2-42.7 ms a frame** on the grid (batch 1: 45.9), **23.3-23.5 fps** (batch 1: 21.6).
+#116 found: the one destroy drain a frame is SMAA's blend target framebuffer, made again when its target surface or
+generation changes and destroyed at once (Smaa::Prepare; the frame chain through Deko3DFramebuffer's destructor).
+SMAA is on in the shipped tomls (the user's play config has it off).
+
+Batch 3 (con65, under test): #120 (A/B 415) the memexport buffer's bind recorded once per list, not at every draw;
+#116 (A/B 416) SMAA's target framebuffers, two kept and the dropped one retired with the frame (no stage drain).
+
 ## Every idea of the three tables
 
 **In the base already** (found in the code; dropped, a replacement below): #3 (the shared block is pushed by its

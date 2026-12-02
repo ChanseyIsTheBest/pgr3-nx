@@ -73,6 +73,14 @@ void QueueCallbackMarker(uint64_t seq);
 uint64_t CallbacksReached();
 void CallbacksRun(uint64_t seq);
 
+// pgr3-nx (2026-12-02, the per-draw batch's #119, pgr3_fills_off_thread): guest reads the render thread handed to
+// another thread (the kick's vertex conversions, on the ring cleaner), numbered from 1 in the order handed. A fence
+// completion queued after such a hand-over is written only once those reads are done (the game may rewrite what they
+// read once it sees the fence), and Drain waits for them too. NoteDeferredReads: the render thread, after handing over
+// 'seq'; DeferredReadsDone: any thread, once every read up to 'seq' is done.
+void NoteDeferredReads(uint64_t seq);
+void DeferredReadsDone(uint64_t seq);
+
 // Waits up to 'timeout' for the render thread to complete another fence or
 // reach another callback. Returns false when it is not running (nothing would
 // ever complete).

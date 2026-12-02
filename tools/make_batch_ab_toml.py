@@ -32,15 +32,19 @@ def main():
     base = open(os.path.join(here, '..', 'dist', 'switch', 'pgr3-nx', 'renut.toml'), encoding='utf-8').read()
     m.COMMENTS.clear()  # (the shipped file has its comments already)
     m.AFTER.clear()
-    text = m.apply(base, {
+    keys = {
         'input_script': ROUTE,
         'banjo_renut_ab_targets': '"%s"' % a.targets,
         'banjo_renut_ab_s': a.half,
         'pgr3_draw_census': 'true',
         'pgr3_inflate_verify': '0',
-        'banjo_renut_host_packets': 'true',
-        'banjo_renut_texture_slot_skip': 'true',
-    })
+    }
+    listed = set(a.targets.split(','))
+    if '65' in listed:  # off by default: on for the run so that its A/B measures it
+        keys['banjo_renut_host_packets'] = 'true'
+    if '53' in listed:
+        keys['banjo_renut_texture_slot_skip'] = 'true'
+    text = m.apply(base, keys)
     tomllib.loads(text)
     with open(a.out, 'w', encoding='utf-8', newline='\n') as f:
         f.write(text)

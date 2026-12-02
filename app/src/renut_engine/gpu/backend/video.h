@@ -356,6 +356,12 @@ inline VideoState &State() {
   return s ? *s : StateSlow();
 }
 
+// pgr3-nx (2026-12-02, the per-draw batch's #119, pgr3_fills_off_thread): 'work' (guest reads that write upload memory:
+// the kick's vertex conversions) run on the ring cleaner's thread, ahead of the upload ranges handed to it after this
+// call (those are cleaned only once it is done). Returns its number for render_thread::NoteDeferredReads; 0 (nothing
+// queued: the caller runs it) without the ring cleaner.
+uint64_t QueueBackgroundReads(std::function<void()> &&work);
+
 class Video {
 public:
   // UI thread. Creates the plume device, swapchain and renderer pipelines.

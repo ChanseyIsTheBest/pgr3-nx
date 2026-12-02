@@ -62,6 +62,9 @@ SHIPPED = {
     # so a fading model vanished at half its fade and came back. The GPU's own coverage dither instead.
     'banjo_renut_alpha_to_mask_test': 'false',
     'banjo_deko3d_a2c_dither': 'true',
+    # pgr3-nx (2026-12-02, the per-draw batch's console A/B con63_batch1): exact items slower for PGR3.
+    'banjo_renut_small_captures': 'false',
+    'blur_renut_whole_repeat': 'false',
 }
 # The comments of keys SHIPPED sets: 'replace' the comment lines right above the key (the base's own would say the
 # opposite), 'append' to them, or (a key the base has not) the comment over the new key.
@@ -83,6 +86,12 @@ COMMENTS = {
         '# its fade and came back. Now the GPU\'s own coverage dither (banjo_deko3d_a2c_dither = true): a fading model is a\n'
         '# fine dot pattern, leaf edges too. Blur\'s console A/B: 30.44 against 30.64 fps (noise), GPU +0.5 ms.\n')),
     'banjo_deko3d_a2c_dither': ('replace', ''),  # (under banjo_renut_alpha_to_mask_test's comment)
+    'banjo_renut_small_captures': ('replace', (
+        '# pgr3-nx (2026-12-02, the per-draw batch\'s console A/B con63_batch1, Tokyo\'s start grid): two exact items that\n'
+        '# cost PGR3\'s render thread more than they save (A/B 82 +1.7 %, A/B 232 +0.9 %, the on half slower in every\n'
+        '# window; docs/pgr3-draw-batch.md). Same pixels either way. (pgr3_fast_slot_prefetch, A/B 178, +2.4 %, is off\n'
+        '# by default in the NRO.)\n')),
+    'blur_renut_whole_repeat': ('replace', ''),
 }
 # Keys the base has not, put right after another key's line (else before the first [section]).
 AFTER = {
@@ -90,6 +99,7 @@ AFTER = {
     'masseffect_io_ranges_min_kb': 'masseffect_io_ranges_mb',
     'pgr3_io_async_min_kb': 'masseffect_io_ranges_min_kb',
     'banjo_deko3d_a2c_dither': 'banjo_renut_alpha_to_mask_test',
+    'blur_renut_whole_repeat': 'banjo_renut_small_captures',
 }
 PLAY = {'banjo_renut_diag_resolve_trace': 'false', 'banjo_renut_diag_gpu_shaders': 'false',
         'banjo_renut_diag_terrain': 'false', 'log_level': '"off"', 'banjo_show_profiler': 'false',
