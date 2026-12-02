@@ -4,6 +4,10 @@
 #include "renut_engine/gpu/banjo_renut_record.h"  // banjo-nx (2026-11-21): the deko3d command stage
 #include "renut_engine/gpu/backend/gpu_profile.h"
 
+namespace renut::gpu {
+void RefreshFastDiag();  // pgr3-nx (2026-12-02, #143): render/draw.cpp, after each write of the recording flag
+}  // namespace renut::gpu
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -527,6 +531,7 @@ void BeginList(VideoState &s) {
         g_diag_status = "Recording frame...";
       }
       g_frame_diag_recording.store(true, std::memory_order_release);
+      ::renut::gpu::RefreshFastDiag();  // pgr3-nx (#143)
     }
 
     slot.active = (slot.regular_profile || slot.diag_capture) && s.device->getCapabilities().queryPools;
@@ -566,6 +571,7 @@ void EndList(VideoState &s, bool last_in_frame) {
   }
   if (last_in_frame && slot.diag_capture) {
     g_frame_diag_recording.store(false, std::memory_order_release);
+    ::renut::gpu::RefreshFastDiag();  // pgr3-nx (#143)
 #if defined(PLUME_DEKO3D)
     if (IsDeko3D()) {
       g_diag_dk_end = SnapshotDekoStats();

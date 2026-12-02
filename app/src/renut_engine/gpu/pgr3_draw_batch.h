@@ -27,6 +27,20 @@ enum Item : uint32_t {
   kSmaaRetire,     // #116 (A/B 416): SMAA's target framebuffers kept two and retired with the frame (pgr3_smaa_framebuffer_retire)
   kPushNoCompare,  // #84 (A/B 417): written constant groups pushed without the compare (pgr3_push_no_compare)
   kBoundFetchKeep, // #109 (A/B 418): the bound fetch entries kept while nothing they come from changed (pgr3_bound_fetch_keep)
+  kNextGeometryPrefetch,  // #121 (A/B 419): the next queued draw's mesh object slot prefetched (pgr3_next_geometry_prefetch)
+  kTextureMemoPrefetch,   // #123 (A/B 420): FillTextures' first pass prefetches the memo, no compare (pgr3_texture_memo_prefetch)
+  kFetchCopiesOffThread,  // #124 (A/B 421): the kick's fetch data copies on the ring cleaner's thread (pgr3_fetch_copies_off_thread)
+  kHoldStateMutex,        // #127 (A/B 422): State().mutex held across a run of locked ring items (pgr3_hold_state_mutex)
+  kMeshProbeLines,        // #128 (A/B 423): MeshProbeMake prefetches the entry's lines 0-2 only (pgr3_mesh_probe_three_lines)
+  kRingPeek,              // #129 (A/B 424): the ring slot two ahead prefetched, the next one peeked relaxed (pgr3_ring_peek)
+  kRingPrefetchOff,       // #130 (A/B 425): no prefetch of the next item's capture and delta (pgr3_ring_prefetch_off)
+  kTextureEpochGroups,    // #135 (A/B 426): the slot answers' epoch held by 64 bucket-run counters (pgr3_texture_epoch_groups)
+  kSummaryPrefetch,       // #138 (A/B 427): the kept shaders' summary lines prefetched at the fast path's start (pgr3_summary_prefetch)
+  kViewportSkip,          // #141 (A/B 428): no SetViewport while its inputs and the list's viewport serial hold (pgr3_viewport_skip)
+  kMeshTwoChoice,         // #142 (A/B 429): a mesh object in one of two slots (pgr3_mesh_two_choice)
+  kRingPrefetchL2,        // #144 (A/B 430): the next ring item's lines prefetched to the L2 (pgr3_ring_prefetch_l2)
+  kPushMirrorSkip,        // #147 (A/B 431): pushed groups' mirror not written without compares (pgr3_push_mirror_skip)
+  kMeshSlotEarly,         // #148 (A/B 432): the draw's mesh object slot prefetched at the fast path's start (pgr3_mesh_slot_early)
   kItemCount
 };
 // The port's own A/B numbers (256-511; 401 is pgr3_resolve_layer_draw's): 410 + the item.
@@ -72,6 +86,12 @@ enum Count : uint32_t {
   kStagePrioritySet,  // #64: the stage's priority changes made (one at each half switch)
   kFillsMoved,        // #119: vertex fills converted on the ring cleaner's thread
   kFillsKept,         // #119: vertex fills converted on the render thread (the item off, held exports, verify)
+  kTargetsGathered,   // fast draws that gathered their targets again (targets_changed)
+  kTargetsByFields,   //   of them: the targets' words changed (kFieldTargets)
+  kTargetsByEpoch,    //   of them: only the surface epoch moved
+  kBinds,             // fast draws that bound their targets again (BindTargets)
+  kBindsByLayout,     //   of them: only the layout epoch moved (a texture or surface transition anywhere)
+  kBindsByFramebuffer,//   of them: only the framebuffer epoch moved
   kCountCount
 };
 extern uint64_t g_count[kCountCount];

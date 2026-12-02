@@ -81,6 +81,11 @@ void CallbacksRun(uint64_t seq);
 void NoteDeferredReads(uint64_t seq);
 void DeferredReadsDone(uint64_t seq);
 
+// pgr3-nx (2026-12-02, #121): on the render thread, inside an item: the argument of the item queued after it when that
+// one is already in the ring and is a plain item of 'fn' (QueuePrefetchedPlain), else nullptr. For prefetches only:
+// the next item's data is complete (it was published) but is not this item's to change.
+void *NextPlainArg(void (*fn)(void *));
+
 // Waits up to 'timeout' for the render thread to complete another fence or
 // reach another callback. Returns false when it is not running (nothing would
 // ever complete).

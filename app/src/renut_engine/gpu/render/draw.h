@@ -67,6 +67,12 @@ struct DrawCall {
 // ring is kicked; the game may write them after the draw call until then.
 // Also before the command list is submitted.
 void FlushVertexFillsLocked();
+// pgr3-nx (2026-12-02, #121): the render thread, after a draw: the next queued draw's mesh object slot prefetched (its
+// call, the running device it will be drawn from). A prefetch only.
+void PrefetchNextDrawGeometry(const DrawCall &call, const u8 *device_state);
+// pgr3-nx (2026-12-02, #148): the mesh object slot of 'call' drawn from 'device_state' with the fast path's kept shaders
+// and declaration, its first 'bytes' prefetched (#121's computation; the fast path's own draw when they are its).
+void PrefetchMeshSlot(const DrawCall &call, const u8 *device_state, u32 bytes);
 
 // banjo-nx (2026-10-27, the user's "export checks first", record-time translation): a texture fetch slot's guest
 // extent (TextureGuestExtent: the base level's pages and bytes, the mip chain's), worked out by the recording threads

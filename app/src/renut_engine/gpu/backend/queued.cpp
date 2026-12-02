@@ -1050,6 +1050,11 @@ struct alignas(64) RenderChainState {
   uint64_t id = 0, count = 0;
   uint64_t vs_dirty = ~uint64_t(0), ps_dirty = ~uint64_t(0);
   uint64_t seq = 0;
+  // pgr3-nx (2026-12-02, #140): DeltaCopiesOn as DeviceForDraw last read it, again every 256 draws: on this line, which
+  // the draw writes anyway (its latch and the layout guard's flag are two other lines, the first load of the function:
+  // 0.4 % of the render thread). Either answer copies the same bytes, so a late one changes nothing.
+  u32 delta_copies_age = 0;
+  bool delta_copies = false;
 };
 RenderChainState g_render_chain;
 uint64_t &g_chain_id = g_render_chain.id, &g_chain_count = g_render_chain.count;
@@ -1148,6 +1153,14 @@ const u8 *DeviceForDraw(const DrawCapture &capture) {
     g_chain_hint.fields = kFieldsAll;
   } else {
     const u8 *from = capture.state.data();
+    // pgr3-nx (2026-12-02, #125): read once a draw, not once a chunk and a run (two atomic loads each); either answer
+    // copies the same bytes (a fixed-size copy or a memcpy), so a layout trip during the loops changes nothing.
+    RenderChainState &rc = g_render_chain;  // pgr3-nx (#140)
+    if (rc.delta_copies_age-- == 0) [[unlikely]] {
+      rc.delta_copies = DeltaCopiesOn();
+      rc.delta_copies_age = 255;
+    }
+    const bool delta_copies = rc.delta_copies;
     DeltaHeader h;
     std::memcpy(&h, from, sizeof(h));
     from += sizeof(h);
@@ -1166,7 +1179,7 @@ const u8 *DeviceForDraw(const DrawCapture &capture) {
         // Whole chunks as a fixed-size copy, which stays inline.
         if (size == kDeltaUnitBytes)
           std::memcpy(g_delta_device + DeltaChunkOffset(i), from, kDeltaUnitBytes);
-        else if (DeltaCopiesOn())
+        else if (delta_copies)
           ShortChunkCopy(g_delta_device + DeltaChunkOffset(i), from, size);  // deadpool-nx
         else
           std::memcpy(g_delta_device + DeltaChunkOffset(i), from, size);
@@ -1175,7 +1188,7 @@ const u8 *DeviceForDraw(const DrawCapture &capture) {
     }
     for (const auto [dirty, base] : {std::pair{h.vs, kDeltaVertexF}, std::pair{h.ps, kDeltaPixelF}}) {
       ForEachGroupRun(dirty, [&](u32 first, u32 count) {
-        if (DeltaCopiesOn()) {  // deadpool-nx: a fixed-size copy a group
+        if (delta_copies) {  // deadpool-nx: a fixed-size copy a group
           u8 *dst = g_delta_device + base + first * kDeltaUnitBytes;
           for (u32 k = 0; k < count; ++k, dst += kDeltaUnitBytes, from += kDeltaUnitBytes)
             std::memcpy(dst, from, kDeltaUnitBytes);
@@ -1267,6 +1280,11 @@ void NarrowCheckLocked(const DrawCapture &capture, const u8 *device) {
   }
   g_chain_hint = {};  // banjo-nx (from sa2-nx): only for the draw itself
   SetReplayStackHeaders(nullptr);  // blur-nx (2026-11-10, port 76; its key 215)
+  // pgr3-nx (2026-12-02, #121, pgr3_next_geometry_prefetch): the next queued draw's mesh object slot, fetched while this
+  // capture is given back and the next one's delta applied (a delta draw: drawn from the running device).
+  if (const auto *next = static_cast<const DrawCapture *>(render_thread::NextPlainArg(&RunCaptureItem)))
+    if (next->snapshot == SnapshotKind::Delta && !next->staged)
+      PrefetchNextDrawGeometry(next->call, g_delta_device);
   g_capture_pool.Give(capture, true);
 }
 

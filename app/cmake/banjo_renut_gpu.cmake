@@ -157,6 +157,29 @@ if(SSASR_NO_THREADSAFE_STATICS_MORE)
         TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS "-fno-threadsafe-statics")
 endif()
 endif()
+# pgr3-nx (2026-12-02, the render thread without PGO or LTO): two code-generation experiments for the render thread's
+# files, both OFF / empty (the build as before). PGR3_RENUT_OMIT_FRAME_POINTER: -fomit-frame-pointer for them (x29 a
+# register more in FastDrawLocked's 1 KB frame; the console profiler's stack walk checks every frame pointer against the
+# thread's stack, so it stays safe, its call chains through these files shorter). PGR3_DRAW_OPT_LEVEL: an -O level for
+# render/draw.cpp alone after the build's -O3 (e.g. -O2: smaller code for the instruction cache).
+option(PGR3_RENUT_OMIT_FRAME_POINTER "pgr3-nx: -fomit-frame-pointer for the render thread's renderer files" OFF)
+set(PGR3_DRAW_OPT_LEVEL "" CACHE STRING "pgr3-nx: an -O level for render/draw.cpp alone (empty: the build's)")
+if(REXGLUE_PLATFORM_SWITCH AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    if(PGR3_RENUT_OMIT_FRAME_POINTER)
+        set_property(SOURCE
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/draw.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/textures.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/surfaces.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/queued.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/render_thread.cpp"
+            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_record.cpp"
+            TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS "-fomit-frame-pointer")
+    endif()
+    if(PGR3_DRAW_OPT_LEVEL)
+        set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/draw.cpp"
+            TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS "${PGR3_DRAW_OPT_LEVEL}")
+    endif()
+endif()
 # banjo-nx (2026-10-28): BANJO_SWITCH_RENDERER_LINES also gives Renut's hot render-thread files line tables (-g1), so a
 # console profile's samples name source lines (rt_breakdown.py). night_gpu4's ELF had none for them (every sample ":?").
 # Debug info only: the generated code is the same.

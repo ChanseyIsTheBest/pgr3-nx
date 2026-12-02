@@ -1399,9 +1399,17 @@ inline bool StackVa(u32 va) { return va >= 0x70000000u && va < 0x80000000u; }
 // surface's layout when it is bound (SetRenderTarget / SetDepthStencilSurface write RB_SURFACE_INFO and RB_COLOR_INFO).
 // With the key on, every bound surface's header is kept as it was at its bind (NoteSurfaceHeader) and captured with each
 // operation (CaptureStackHeaders), not only the stack's (blur_renut_stack_surface_headers). Off: as before.
+// pgr3-nx (2026-12-02, the per-draw batch's #134): a plain byte (0 not read yet, 1 off, 2 on), not a function-local
+// static: this file keeps thread-safe statics, whose guard is a load-acquire (LDAR) at every call, and GetHostSurfaceLocked
+// asks at every target it looks up. Every thread that reads the key first stores the same answer.
+static uint8_t g_all_surface_headers = 0;
 bool AllSurfaceHeadersOn() {
-  static const bool on = REXCVAR_GET(banjo_renut_all_surface_headers);
-  return on;
+  uint8_t v = __atomic_load_n(&g_all_surface_headers, __ATOMIC_RELAXED);
+  if (v == 0) [[unlikely]] {
+    v = REXCVAR_GET(banjo_renut_all_surface_headers) ? 2 : 1;
+    __atomic_store_n(&g_all_surface_headers, v, __ATOMIC_RELAXED);
+  }
+  return v == 2;
 }
 inline bool CapturedHeaderVa(u32 va) { return AllSurfaceHeadersOn() || StackVa(va); }
 

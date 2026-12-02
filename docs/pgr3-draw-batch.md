@@ -118,10 +118,58 @@ The line profile (batch 3's build with BANJO_SWITCH_RENUT_DEBUG_INFO, -g for the
 pgr3_profile_lines.py --by-line`): the fast path's own lines are ~100 at 0.5-2 % of its samples each (load latency on
 scattered state); WholeGeometryTry's largest is MeshObjectHit's first read of the mesh object (23 % of it: a table
 miss); PushFloatConstants' were the compare's two 64-byte loads (what 417 removes); FillTextures' are the slots' last
-answers and epochs. The render thread's own loop (4.6 %) is the ring's spin while it waits: idle, not busy.
+answers and epochs. (The render thread's own loop, 4.6 %, was put down here as the ring's spin while it waits; batch
+7's line profile showed that wrong: banjo_renut_ring_spin_us is 0, and those samples are its per-item loads and
+prefetches: see batches 6-10.)
 
-Batch 5 (con67, under test): #109 (A/B 418) the bound fetch entries kept while nothing they come from changed
-(pgr3_bound_fetch_keep).
+Batch 5 (con67): #109 (A/B 418) the bound fetch entries kept while nothing they come from changed
+(pgr3_bound_fetch_keep): -0.5 % (30/33 windows lower).
+
+## Batches 6-10 (2026-12-02, the user: "work indepdently until you get 33ms"; then "the absolute most optimised render
+thread without PGO + LTO")
+
+| # | A/B | Item | Key (default) |
+|---|---|---|---|
+| 121 | 419 | The next queued draw's mesh object slot prefetched after each draw | `pgr3_next_geometry_prefetch` (**false**) |
+| 122 | - | FastDrawLocked's function-local switch statics latched in its Config (their A/B parts kept at the use) | always |
+| 123 | 420 | FillTextures' first pass only prefetches the memo entries; the second reads them | `pgr3_texture_memo_prefetch` (true) |
+| 124 | 421 | The kick's fetch data copies on the ring cleaner's thread with the vertex conversions (#119's job) | `pgr3_fetch_copies_off_thread` (true) |
+| 125 | - | DeviceForDraw reads DeltaCopiesOn once a draw (two atomic loads a chunk before) | always |
+| 126 | - | The shared and pushed constant counters plain on the render thread, added into the report's atomics once a frame | always |
+| 127 | 422 | State().mutex held across up to 32 consecutive locked plain items (lock and unlock: ~1.5 % of the thread) | `pgr3_hold_state_mutex` (true) |
+| 128 | 423 | MeshProbeMake prefetches the mesh object's lines 0-2, not line 3 (read only by a new interval's proof); 419's replacement | `pgr3_mesh_probe_three_lines` (true) |
+| 129 | 424 | The ring slot two items ahead prefetched; the next slot peeked relaxed for its item's prefetch (the acquire load of a slot line not in the cache, ~1.5 %) | `pgr3_ring_peek` (true) |
+| 130 | 425 | No prefetch of the next ring item's capture and delta (their prfm instructions held the thread: ~1.3 %) | `pgr3_ring_prefetch_off` (true) |
+| 131 | - | PushFloatConstants' four switch statics (three lines; GpuValidOn's a weak symbol placed apart) latched into one | always |
+| 134 | - | AllSurfaceHeadersOn a plain latched byte: surfaces.cpp keeps thread-safe statics, an LDAR at every GetHostSurfaceLocked | always |
+| 135 | 426 | A texture slot's last answer known to hold its epoch while its two bucket runs' counters (64 counters, 512 bytes) are unchanged, not only while the global generation is (every upload raises it, ~90 a frame: nearly every slot read both 16 KB bucket tables, 0.5 %) | `pgr3_texture_epoch_groups` (true) |
+| 136 | - | (dropped: the shaders' summaries copied into FastState: the copy is touched once a draw too, no better placed than the record's; replaced by #138) | - |
+| 138 | 427 | One prefetch of each kept shader's summary line at FastDrawLocked's start (the push reads it ~half the draw later: its first reads 0.8 % of the thread); two accurate prefetches, not a burst | `pgr3_summary_prefetch` (true) |
+| 137 | - | CheckBoundFetchEndians called only for a draw with bound fetches (its switch load and the call at every draw) | always |
+| 139 | - | The kick's vertex elements copied into #119's job, not swapped: the swap left the render thread's vector without capacity at every kick, so BindStreams grew it again by reallocations under malloc's lock, which the ring cleaner's thread takes as it frees the jobs (`__libc_lock_acquire` 0.5 %) | always |
+| 140 | - | DeviceForDraw's DeltaCopiesOn kept on the render chain's line, read again every 256 draws (its latch and the layout guard's flag were two other lines, the function's first load: 0.4 %; either answer copies the same bytes) | always |
+| 141 | 428 | No SetViewport in a fast draw whose viewport inputs and colour target count are unchanged while the list's viewport state is what its last call left (a serial on Bound's first line, raised by every change, clear and reset): the call would set nothing, and its compares read Bound's viewport lines, 8 KB from the first (1.0 %) | `pgr3_viewport_skip` (true) |
+| 142 | 429 | A mesh object in one of two slots of its table (the second looked at only when the first holds another mesh's; kept where its hash is, else an empty or stale slot, else the second): con69 made ~230 objects a frame again on the old path (58,000 a 10 s for 602,000 answers), two meshes of a frame in one slot of the direct-mapped table putting each other out every frame | `pgr3_mesh_two_choice` (true) |
+| 144 | 430 | The next ring item's capture and delta lines prefetched to the L2 (PLDL2KEEP), not the L1 (the L1 fill buffers were full when they issued; the draw before the item turns the L1 over); replaces #130 (no prefetch: +1.1 %) | `pgr3_ring_prefetch_l2` (true) |
+| 147 | 431 | With 417's no-compare on (and no verify), a pushed group is not copied into the pushed buffer's 16 KB mirror, which only the compares read: marked stale there, and a later compare pushes it instead (con70: the copy's line 1.5 % of the render thread, the mirror's 32 KB for both stages as large as the L1) | `pgr3_push_mirror_skip` (true) |
+| 148 | 432 | With the shaders and declaration kept, the draw's mesh object slot prefetched at the fast path's start (#121's computation for this draw, which it names exactly), not only right before its first read (con70: MeshObjectHit's first read 1 % of the thread); replaces #128 | `pgr3_mesh_slot_early` (true) |
+| 149 | - | SlotLast aligned to 64 and its answer test's fields on its first two lines (checked_gen was on the third: three of each slot's lines read at every bound slot of every draw, FillTextures' largest line); replaces #135 (group counters: neutral, the groups move ~3 times a frame) | always |
+| 143 | - | The fast path's per-draw globals on lines it reads anyway: the A/B halves' draw count on FastState's first line (taken into g_ab_draws once a frame; `++g_ab_draws` was a line of its own, 0.4 %), the traced-frame and frame-diagnostic flags as one FastState byte (refreshed at their writes; two atomics' lines, 0.4 %), the tiles' count beside the replay's predication (a vector in .bss and a word in .data before, 0.3 %); the always-false g_dump_fetch test dropped from the path | always |
+| census | - | `pgr3_draw_census` also counts the fast draws that gather their targets again, by cause (the targets' words, the surface epoch alone, the rest): GetHostSurfaceLocked, BindTargets and GatherTargets are ~3 % together | off |
+
+con69_batch9 (A/B 421, 420, 419, 1; 25-26 windows each): **421 -1.74 % (25/25)**, **420 -0.42 % (22/25)**, 419
++1.84 % again (0/26: off by default since batch 10), the control -0.08 %. With 419 off: **38.8 ms, 25.7 fps** (batch 7
+without it: 40.5 ms). The profile: memmove 2.4 -> 0.9 % (421), DeviceForDraw 3.3 %, `__libc_lock_acquire` 0.5 % (#139).
+
+con70_batch11 (A/B 422-426, 1; 16-17 windows each): **424 -2.78 % (17/17)**, **422 -2.46 % (17/17)**; 425 +1.14 %
+(0/16: the next item's prefetches do help: **off by default**), 423 +0.23 % (5/17: off), 426 +0.09 % (3/17: off), the
+control -0.18 %. With 425 off: **38.5 ms, 26.0 fps**.
+
+con68_batch7 (A/B 419, 418, 1; 33-34 windows each): **419 +1.8 % render thread (0/33 lower): off**; 418 -0.2 %
+(24/34); the control -0.1 %. The profile behind 127-130 (batch 7's, line tables): the ring loop's 4.4 % is not idle:
+1.5 % on the acquire load of the next slot's sequence (a 1 MB ring: its line long out of the cache), 1.3 % on
+PrefetchItem's prefetch instructions themselves (the miss buffers full); lock and unlock of State().mutex around every
+draw item ~1.5 %. Software prefetches that are not accurate cost this console (178 +2.4 %, 419 +1.8 %).
 
 ## Every idea of the three tables
 

@@ -280,13 +280,28 @@ inline u32 TextureEpochBucket(u32 key) { return (key * 0x9E3779B1u) >> 20; }
 // banjo-nx (2026-10-27, Phase A: texture objects): raised with every bucket either count raises, so an answer whose
 // epoch was checked at this generation still holds without reading the buckets (render/draw.cpp TextureObject).
 extern uint64_t g_texture_bind_gen;
+// pgr3-nx (2026-12-02, the per-draw batch's #135, pgr3_texture_epoch_groups / A/B 426): 64 counters, one for each run
+// of 64 buckets of either table, raised with every bucket of the run: while the counters of a binding's two buckets'
+// runs are the same, its buckets are (512 bytes that stay in the cache; the global generation above moves at every
+// texture upload, ~90 a frame on Tokyo's grid, and made each slot read both 16 KB tables again).
+constexpr u32 kTextureEpochGroupShift = 6;
+extern uint32_t g_texture_epoch_groups[kTextureEpochBuckets >> kTextureEpochGroupShift];
 inline void BumpTexturePage(u32 page) {
-  ++g_texture_page_epochs[TextureEpochBucket(page)];
+  const u32 b = TextureEpochBucket(page);
+  ++g_texture_page_epochs[b];
+  ++g_texture_epoch_groups[b >> kTextureEpochGroupShift];
   ++g_texture_bind_gen;
 }
 inline void BumpTextureVa(u32 va) {
-  ++g_texture_va_epochs[TextureEpochBucket(va)];
+  const u32 b = TextureEpochBucket(va);
+  ++g_texture_va_epochs[b];
+  ++g_texture_epoch_groups[b >> kTextureEpochGroupShift];
   ++g_texture_bind_gen;
+}
+// The two runs' counters of a binding (page, va), as one word.
+inline uint64_t TextureEpochGroupsKey(u32 page, u32 va) {
+  return uint64_t(g_texture_epoch_groups[TextureEpochBucket(page) >> kTextureEpochGroupShift]) << 32 |
+         g_texture_epoch_groups[TextureEpochBucket(va) >> kTextureEpochGroupShift];
 }
 inline void BumpTextureBindings(const HostTexture &t) {
   BumpTexturePage(t.base_page);

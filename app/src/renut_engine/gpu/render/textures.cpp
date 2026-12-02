@@ -2797,6 +2797,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
 uint32_t g_texture_page_epochs[kTextureEpochBuckets] = {};  // banjo-nx (2026-10-27): textures.h
 uint64_t g_texture_bind_gen = 1;  // banjo-nx (2026-10-27, Phase A): textures.h
 uint32_t g_texture_va_epochs[kTextureEpochBuckets] = {};
+alignas(64) uint32_t g_texture_epoch_groups[kTextureEpochBuckets >> kTextureEpochGroupShift] = {};  // pgr3-nx (#135)
 
 bool RefreshBindingLocked(u32 texture_va, const TextureFetch &device_fetch, const BindEffects &fx) {
   ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kRefreshBinding);  // blur-nx (2026-11-17)

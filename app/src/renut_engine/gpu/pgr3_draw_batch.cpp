@@ -69,6 +69,91 @@ REXCVAR_DEFINE_BOOL(pgr3_bound_fetch_keep, true, "PGR3/Renderer",
                     "sources and strides and the declaration are unchanged (the fields the fetch data's keep trusts) "
                     "and no other description came between. The same entries. false: described at every draw")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_next_geometry_prefetch, false, "PGR3/Renderer",
+                    "Renut's renderer (#121, A/B 419): after each draw, the next queued draw's mesh object slot is "
+                    "prefetched (from the current shaders, declaration and stream words with its call's range), so its "
+                    "geometry lookup does not wait on a table miss. A prefetch only. Off: con68_batch7 measured the "
+                    "render thread 1.8 % slower with it (0 of 33 windows lower). true: the prefetch")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_texture_memo_prefetch, true, "PGR3/Renderer",
+                    "Renut's FillTextures (#123, A/B 420): its first pass over the slots only prefetches the texture "
+                    "memo's entries of the slots its last answer does not settle, where it looked them up (each "
+                    "lookup's compares waited on the miss: the con67 profile's largest line of the function). The "
+                    "second pass reads them as before. A prefetch only. false: looked up in the first pass, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_fetch_copies_off_thread, true, "PGR3/Renderer",
+                    "Renut's renderer (#124, A/B 421): the fetch data copies a kick flushes (UploadVertexFetchData's, "
+                    "guest buffers copied into upload memory: their memcpy was 2.6 % of the render thread on Tokyo's "
+                    "grid) run on the ring cleaner's thread with the vertex conversions (pgr3_fills_off_thread's job: "
+                    "the same fence rule). The same bytes. false: copied on the render thread at the kick, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_hold_state_mutex, true, "PGR3/Renderer",
+                    "Renut's render thread (#127, A/B 422): State().mutex taken once for a run of up to 32 consecutive "
+                    "items that run under it (the game's draws are such items), not around each (lock and unlock were "
+                    "1.5 % of the thread on Tokyo's grid). Released at an item that takes it itself, at the run's end "
+                    "(before the thread looks for more or sleeps) and after 32 items, so another thread waits at most "
+                    "that long. The same items in the same order. false: taken around each item, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_mesh_probe_three_lines, false, "PGR3/Renderer",
+                    "Renut's geometry (#128, A/B 423): MeshProbeMake prefetches the mesh object's first three lines (the "
+                    "key, its words and what a hit takes), not its fourth (the guest ranges, read only when a new "
+                    "kick interval proves the copies again). A prefetch less. false: all four lines, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_ring_peek, true, "PGR3/Renderer",
+                    "Renut's render thread (#129, A/B 424): the ring's slot two items ahead prefetched at each item, and "
+                    "the next slot's sequence read without acquire ordering for the next item's prefetch (an acquire "
+                    "load of a line not in the cache held back every later load: 1.5 % of the thread). Whether an item "
+                    "runs is decided by the acquire load as before. false: the acquire peek, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_ring_prefetch_off, false, "PGR3/Renderer",
+                    "Renut's render thread (#130, A/B 425): the next ring item's capture and delta lines are not "
+                    "prefetched (banjo_renut_prefetch_next: seven to nine prefetches an item, whose instructions held "
+                    "the thread when the miss buffers were full: 1.3 % of the thread on their lines). false: prefetched "
+                    "as banjo_renut_prefetch_next says")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_texture_epoch_groups, false, "PGR3/Renderer",
+                    "Renut's FillTextures (#135, A/B 426): a texture slot's last answer is known to hold its epoch while "
+                    "the counters of its two epoch buckets' runs (64 counters, one per 64 buckets) are unchanged, not "
+                    "only while no bucket at all changed (every texture upload changes one: ~90 a frame on Tokyo's "
+                    "grid, so nearly every slot read both 16 KB bucket tables). The same answers. false: the global "
+                    "generation, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_summary_prefetch, true, "PGR3/Renderer",
+                    "Renut's fast draw path (#138, A/B 427): the kept vertex and pixel shaders' draw summary lines "
+                    "prefetched at the path's start, so the constant pushes (about half the draw later) find them; "
+                    "their first reads were 0.8 % of the render thread on Tokyo's grid. A prefetch only. false: none")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_viewport_skip, true, "PGR3/Renderer",
+                    "Renut's fast draw path (#141, A/B 428): SetViewport not called while the draw's viewport inputs are "
+                    "unchanged, the colour target count is the same and the list's viewport state is still what the "
+                    "path's last call left (a serial on Bound's first line, raised at every change): the call would set "
+                    "nothing, and its compares read lines the draw touches nowhere else (1.0 % of the render thread). "
+                    "false: called at every fast draw, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_mesh_two_choice, true, "PGR3/Renderer",
+                    "Renut's geometry (#142, A/B 429): a mesh object kept in one of two slots of the table (the second "
+                    "looked at only when the first holds another mesh's), not one: two meshes of a frame in one slot "
+                    "put each other out every frame, and Tokyo's grid made ~230 objects a frame again on the old path. "
+                    "The same answers. false: one slot, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_ring_prefetch_l2, true, "PGR3/Renderer",
+                    "Renut's render thread (#144, A/B 430): the next ring item's capture and delta lines prefetched to "
+                    "the L2 (PRFM PLDL2KEEP), not the L1: the A57's L1 fill buffers were full when they issued, and the "
+                    "draw before the item turns the L1 over (#130, no prefetch at all, was 1.1 % slower). The same "
+                    "lines. false: to the L1, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_push_mirror_skip, true, "PGR3/Renderer",
+                    "Renut's constant pushes (#147, A/B 431): with pgr3_push_no_compare on (and no verify), a pushed "
+                    "group is not copied into the pushed buffer's 16 KB mirror (only the compares read it, and they are "
+                    "off): the group is marked stale there, and a compare that comes later pushes it instead (the copy's "
+                    "line was 1.5 % of the render thread). The same pushes. false: the mirror written at every push")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_mesh_slot_early, true, "PGR3/Renderer",
+                    "Renut's fast draw path (#148, A/B 432): with the shaders and declaration unchanged, the draw's mesh "
+                    "object slot (from the device's stream words) prefetched at the path's start, not right before its "
+                    "first read (that read was 1 % of the render thread on Tokyo's grid). A prefetch only. false: "
+                    "MeshProbeMake's prefetch alone, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pgr3_draw_census, false, "PGR3/Debug",
                     "The per-draw batch's census (gpu/pgr3_draw_batch.h): how many fast draws change no device field "
                     "(#44), could be merged with the draw before (#26), and the kicks and stage priority changes; one "
@@ -95,6 +180,20 @@ void LatchSwitches() {
     s.on[kSmaaRetire] = REXCVAR_GET(pgr3_smaa_framebuffer_retire);
     s.on[kPushNoCompare] = REXCVAR_GET(pgr3_push_no_compare);
     s.on[kBoundFetchKeep] = REXCVAR_GET(pgr3_bound_fetch_keep);
+    s.on[kNextGeometryPrefetch] = REXCVAR_GET(pgr3_next_geometry_prefetch);
+    s.on[kTextureMemoPrefetch] = REXCVAR_GET(pgr3_texture_memo_prefetch);
+    s.on[kFetchCopiesOffThread] = REXCVAR_GET(pgr3_fetch_copies_off_thread);
+    s.on[kHoldStateMutex] = REXCVAR_GET(pgr3_hold_state_mutex);
+    s.on[kMeshProbeLines] = REXCVAR_GET(pgr3_mesh_probe_three_lines);
+    s.on[kRingPeek] = REXCVAR_GET(pgr3_ring_peek);
+    s.on[kRingPrefetchOff] = REXCVAR_GET(pgr3_ring_prefetch_off);
+    s.on[kTextureEpochGroups] = REXCVAR_GET(pgr3_texture_epoch_groups);
+    s.on[kSummaryPrefetch] = REXCVAR_GET(pgr3_summary_prefetch);
+    s.on[kViewportSkip] = REXCVAR_GET(pgr3_viewport_skip);
+    s.on[kMeshTwoChoice] = REXCVAR_GET(pgr3_mesh_two_choice);
+    s.on[kRingPrefetchL2] = REXCVAR_GET(pgr3_ring_prefetch_l2);
+    s.on[kPushMirrorSkip] = REXCVAR_GET(pgr3_push_mirror_skip);
+    s.on[kMeshSlotEarly] = REXCVAR_GET(pgr3_mesh_slot_early);
     s.census = REXCVAR_GET(pgr3_draw_census);
     s.fast_slot_prefetch = REXCVAR_GET(pgr3_fast_slot_prefetch);
     g_switches = s;
@@ -113,6 +212,20 @@ const char *AbName(int target) {
   case kSmaaRetire: return "SMAA's target framebuffers kept and retired with the frame (pgr3_smaa_framebuffer_retire, #116)";
   case kPushNoCompare: return "written constant groups pushed without the compare (pgr3_push_no_compare, #84)";
   case kBoundFetchKeep: return "the bound fetch entries kept while their inputs hold (pgr3_bound_fetch_keep, #109)";
+  case kNextGeometryPrefetch: return "the next queued draw's mesh object slot prefetched (pgr3_next_geometry_prefetch, #121)";
+  case kTextureMemoPrefetch: return "FillTextures' first pass prefetches the texture memo without reading it (pgr3_texture_memo_prefetch, #123)";
+  case kFetchCopiesOffThread: return "the kick's fetch data copies on the ring cleaner's thread (pgr3_fetch_copies_off_thread, #124)";
+  case kHoldStateMutex: return "State().mutex held across a run of up to 32 locked items (pgr3_hold_state_mutex, #127)";
+  case kMeshProbeLines: return "MeshProbeMake prefetches the mesh object's lines 0-2 only (pgr3_mesh_probe_three_lines, #128)";
+  case kRingPeek: return "the ring slot two ahead prefetched, the next one peeked relaxed (pgr3_ring_peek, #129)";
+  case kRingPrefetchOff: return "no prefetch of the next ring item's capture and delta (pgr3_ring_prefetch_off, #130)";
+  case kTextureEpochGroups: return "the slot answers' epoch held by 64 bucket-run counters (pgr3_texture_epoch_groups, #135)";
+  case kSummaryPrefetch: return "the kept shaders' summary lines prefetched at the fast path's start (pgr3_summary_prefetch, #138)";
+  case kViewportSkip: return "no SetViewport while its inputs and the list's viewport serial hold (pgr3_viewport_skip, #141)";
+  case kMeshTwoChoice: return "a mesh object in one of two slots (pgr3_mesh_two_choice, #142)";
+  case kRingPrefetchL2: return "the next ring item's lines prefetched to the L2 (pgr3_ring_prefetch_l2, #144)";
+  case kPushMirrorSkip: return "pushed groups not copied into the mirror without compares (pgr3_push_mirror_skip, #147)";
+  case kMeshSlotEarly: return "the draw's mesh object slot prefetched at the fast path's start (pgr3_mesh_slot_early, #148)";
   default: return nullptr;
   }
 }
@@ -129,11 +242,16 @@ std::string Report(double seconds) {
   return fmt::format("[pgr3 batch] {:.1f} s: {} fast draws; no field changed {} ({:.1f} %, #44); of them mergeable "
                      "with the draw before {} ({:.1f} %, #26), and with no constant written {} ({:.1f} %); kicks in the "
                      "stage's stream {}, after a drain {} (#11); stage priority changes {} (#64); vertex fills off "
-                     "the render thread {}, on it {} (#119)",
+                     "the render thread {}, on it {} (#119); targets gathered again {} ({:.1f} %): their words' fields "
+                     "{}, the surface epoch alone {}, the rest {}; targets bound again {} ({:.1f} %): the layout epoch "
+                     "alone {}, the framebuffer epoch alone {}",
                      seconds, c[kFastDraws], c[kNoFields], 100.0 * double(c[kNoFields]) / fast, c[kMergeable],
                      100.0 * double(c[kMergeable]) / fast, c[kMergeableNoConst],
                      100.0 * double(c[kMergeableNoConst]) / fast, c[kKicksInStream], c[kKicksDrained],
-                     c[kStagePrioritySet], c[kFillsMoved], c[kFillsKept]);
+                     c[kStagePrioritySet], c[kFillsMoved], c[kFillsKept], c[kTargetsGathered],
+                     100.0 * double(c[kTargetsGathered]) / fast, c[kTargetsByFields], c[kTargetsByEpoch],
+                     c[kTargetsGathered] - c[kTargetsByFields] - c[kTargetsByEpoch], c[kBinds],
+                     100.0 * double(c[kBinds]) / fast, c[kBindsByLayout], c[kBindsByFramebuffer]);
 }
 
 }  // namespace pgr3::draw_batch

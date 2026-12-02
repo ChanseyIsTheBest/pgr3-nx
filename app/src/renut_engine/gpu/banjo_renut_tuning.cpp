@@ -1030,6 +1030,23 @@ std::atomic<uint64_t> g_header_differ[7];  // 2026-10-20: binds whose header (sa
 std::atomic<uint64_t> g_ring_published{0};  // render-thread proposal 23
 std::atomic<uint64_t> g_kick_submit[4];      // lists submitted at a kick, ranges cleaned by the thread / by the render thread
 std::atomic<uint64_t> g_pushed[4];      // banjo_deko3d_push_constants: float bytes, shared bytes, draws, verify misses
+DrawCounts g_draw_counts;  // pgr3-nx (#126): the render thread's own counts, added in by FlushDrawCounts
+
+}  // namespace banjo::renut_gpu
+namespace renut::gpu {
+uint32_t TakeFastDraws();  // pgr3-nx (#143): render/draw.cpp
+}  // namespace renut::gpu
+namespace banjo::renut_gpu {
+
+void FlushDrawCounts() {
+  g_ab_draws += ::renut::gpu::TakeFastDraws();  // pgr3-nx (#143): the draws since the last frame
+  DrawCounts &d = g_draw_counts;
+  if (d.shared_reused) g_shared_reused.fetch_add(d.shared_reused, std::memory_order_relaxed);
+  if (d.shared_uploaded) g_shared_uploaded.fetch_add(d.shared_uploaded, std::memory_order_relaxed);
+  for (int i = 0; i < 4; ++i)
+    if (d.pushed[i]) g_pushed[i].fetch_add(d.pushed[i], std::memory_order_relaxed);
+  d = {};
+}
 std::atomic<uint64_t> g_depth_float_sampled{0};  // 2026-10-18 census
 std::atomic<uint64_t> g_words_viewed{0}, g_words_copied{0};  // banjo_gpu_depth_words_view (package 28)
 std::atomic<uint64_t> g_depth_resolve_skip[3]{};  // vivapinata-nx (2026-11-12, vivapinata_depth_resolve_skip_unread)
@@ -1863,6 +1880,7 @@ WorkloadFrame g_workload_frame{};
 bool g_workload_on = false;
 
 void StatsRenderThreadFrame(double busy_ms) {
+  FlushDrawCounts();  // pgr3-nx (#126)
   if (g_workload_on) {  // deadpool-nx (deadpool_switch_profiler_counters)
     const WorkloadFrame wf = g_workload_frame;
     g_workload_frame = {};

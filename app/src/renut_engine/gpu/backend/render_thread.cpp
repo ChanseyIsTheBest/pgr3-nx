@@ -6,6 +6,7 @@
 #include "renut_engine/gpu/stage_census.h"  // blur-nx (2026-11-17, the Renut audit's census)
 #include "renut_engine/gpu/host_batch.h"  // blur-nx (2026-11-18, the Renut host batch)
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx (2026-11-20): the second render-thread round
+#include "renut_engine/gpu/pgr3_draw_batch.h"  // pgr3-nx (2026-12-02): the per-draw batch's switches (#127, #129, #130)
 
 #include <algorithm>
 #include <atomic>
@@ -162,6 +163,10 @@ struct Item {
   void *arg = nullptr;
 };
 
+// pgr3-nx (2026-12-02, #121): the item after the one running, when it is already in the ring (RunRing sets it around
+// each item; nullptr otherwise): NextPlainArg.
+const Item *g_next_item = nullptr;
+
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_prefetch_next): the next item's data into the cache (its first lines).
 inline void PrefetchItem(const Item &item) {
   if (const auto *a = static_cast<const char *>(item.prefetch[0])) {
@@ -185,6 +190,42 @@ inline void PrefetchItem(const Item &item) {
       __builtin_prefetch(b + 320);
     }
   }
+}
+
+// pgr3-nx (2026-12-02, the per-draw batch's #129, pgr3_ring_peek / A/B 424): PrefetchItem for an item whose sequence was
+// read without acquire ordering. A push writes the item before its release store of the sequence and leaves it until the
+// render thread frees the slot, so the pointers read here are the item's or an older item's: only prefetched, never
+// dereferenced. Read as relaxed atomics so that the read is no data race either way.
+// pgr3-nx (2026-12-02, the per-draw batch's #144, pgr3_ring_prefetch_l2 / A/B 430): kLocality 2 asks for the lines in
+// the L2 only (PRFM PLDL2KEEP), 3 in the L1 as before (PLDL1KEEP). The A57's L1 fill buffers were full when these issued
+// (their instructions held the thread: con68, 1.3 %), and the next item runs ~11 us later, after the draw's own lines
+// have turned the L1 over; the L2 keeps them.
+template <int kLocality>
+inline void PrefetchItemRelaxedAt(const Item &item) {
+  Item &mutable_item = const_cast<Item &>(item);
+  const void *p0 = __atomic_load_n(&mutable_item.prefetch[0], __ATOMIC_RELAXED);
+  const void *p1 = __atomic_load_n(&mutable_item.prefetch[1], __ATOMIC_RELAXED);
+  if (const auto *a = static_cast<const char *>(p0)) {
+    __builtin_prefetch(a, 0, kLocality);
+    __builtin_prefetch(a + 64, 0, kLocality);
+    __builtin_prefetch(a + 128, 0, kLocality);
+  }
+  if (const auto *b = static_cast<const char *>(p1)) {
+    __builtin_prefetch(b, 0, kLocality);
+    __builtin_prefetch(b + 64, 0, kLocality);
+    __builtin_prefetch(b + 128, 0, kLocality);
+    __builtin_prefetch(b + 192, 0, kLocality);
+    if (sasrt::gpu_round::On(sasrt::gpu_round::kRt2RingPrefetch)) {
+      __builtin_prefetch(b + 256, 0, kLocality);
+      __builtin_prefetch(b + 320, 0, kLocality);
+    }
+  }
+}
+inline void PrefetchItemRelaxed(const Item &item, bool l2) {
+  if (l2)
+    PrefetchItemRelaxedAt<2>(item);
+  else
+    PrefetchItemRelaxedAt<3>(item);
 }
 
 std::mutex g_mutex;
@@ -386,6 +427,15 @@ void Execute(Item &item) {
   }
 }
 
+// pgr3-nx (2026-12-02, the per-draw batch's #127, pgr3_hold_state_mutex / A/B 422): a locked plain item run while
+// RunRing holds State().mutex for its run.
+void ExecuteHeld(Item &item) {
+  ::renut::gpu::census::Scope census_scope(::renut::gpu::census::kRunItem);
+  item.plain(item.arg);
+}
+// The most items one hold covers: another thread that wants State().mutex waits at most this many (~0.4 ms of draws).
+constexpr size_t kHoldRun = 32;
+
 // dishonored-nx (sa2-nx's of 2026-10-28, dishonored_renut_lockfree_queue; port 105): Run with the ring. The items are
 // taken in order as long as they are published, at most kRingRun before the done bookkeeping (Drain's count, the done
 // waiters); with none ready the thread says it is going to sleep (g_waiting), looks once more, and sleeps in g_work_cv
@@ -455,13 +505,50 @@ void RunRing() {
       g_item_start = start;
     size_t n = 0;
     Clock::time_point item_start = start;
+    // pgr3-nx (2026-12-02, the per-draw batch): read once a run (the A/B half changes between frames, on this thread).
+    // #127 (A/B 422): State().mutex held across consecutive locked items, released at an item that takes it itself,
+    // after kHoldRun items and at the run's end (before this thread looks for more work or sleeps: a push never needs
+    // it). #129 (A/B 424): the slot two ahead prefetched and the next one peeked relaxed (only for its prefetch; whether
+    // an item runs is the loop's acquire test). #130 (A/B 425): the next item's lines not prefetched.
+    const bool hold = ::pgr3::draw_batch::On(::pgr3::draw_batch::kHoldStateMutex);
+    const bool peek = ::pgr3::draw_batch::On(::pgr3::draw_batch::kRingPeek);
+    const bool item_prefetch = prefetch && !::pgr3::draw_batch::On(::pgr3::draw_batch::kRingPrefetchOff);
+    const bool next_item = ::pgr3::draw_batch::S().on[::pgr3::draw_batch::kNextGeometryPrefetch];  // #121's reader
+    const bool prefetch_l2 = ::pgr3::draw_batch::On(::pgr3::draw_batch::kRingPrefetchL2);  // #144 (A/B 430)
+    std::unique_lock<std::mutex> held(State().mutex, std::defer_lock);
+    size_t held_items = 0;
     do {
       RingSlot &slot = g_ring[pos & (kRingSlots - 1)];
-      if (prefetch && RingReady(pos + 1))
-        PrefetchItem(g_ring[(pos + 1) & (kRingSlots - 1)].item);
+      RingSlot &next = g_ring[(pos + 1) & (kRingSlots - 1)];
+      if (peek) {
+        __builtin_prefetch(&g_ring[(pos + 2) & (kRingSlots - 1)]);
+        if (item_prefetch && next.seq.load(std::memory_order_relaxed) == pos + 2)
+          PrefetchItemRelaxed(next.item, prefetch_l2);
+        g_next_item = next_item && RingReady(pos + 1) ? &next.item : nullptr;  // pgr3-nx (#121)
+      } else {
+        const bool next_ready = RingReady(pos + 1);
+        if (item_prefetch && next_ready)
+          PrefetchItem(next.item);
+        g_next_item = next_ready ? &next.item : nullptr;  // pgr3-nx (#121)
+      }
       if (!batch_clock)
         g_item_start = item_start;
-      Execute(slot.item);
+      // Plain items only: a std::function item's closure is destroyed after it runs (below), and its captures'
+      // destructors may take State().mutex, as they could before with the lock already let go.
+      if (hold && slot.item.locked && slot.item.plain) {
+        if (!held.owns_lock()) {
+          held.lock();
+          held_items = 0;
+        }
+        ExecuteHeld(slot.item);
+        if (++held_items >= kHoldRun)
+          held.unlock();
+      } else {
+        if (held.owns_lock())
+          held.unlock();
+        Execute(slot.item);
+      }
+      g_next_item = nullptr;
       if (slot.item.plain)  // ssasr-nx (2026-11-26, batch 4 #1): nothing to destroy
         slot.item.plain = nullptr;
       else
@@ -476,6 +563,8 @@ void RunRing() {
         item_start = end;
       }
     } while (n < kRingRun && RingReady(pos));
+    if (held.owns_lock())  // pgr3-nx (#127): never held past the run
+      held.unlock();
     if (batch_clock)
       g_busy += Clock::now() - start;
     bool wake;
@@ -1310,6 +1399,12 @@ void QueuePrefetched(const void *prefetch0, const void *prefetch1, std::function
   item.plain = fn;
   item.arg = arg;
   PushItem(std::move(item), true);
+}
+
+// pgr3-nx (2026-12-02, #121): render_thread.h.
+void *NextPlainArg(void (*fn)(void *)) {
+  const Item *n = g_next_item;
+  return n && n->plain == fn ? n->arg : nullptr;
 }
 
 void QueueFenceCompletion(u32 completion_va, u32 fence, uint64_t after_callback) {

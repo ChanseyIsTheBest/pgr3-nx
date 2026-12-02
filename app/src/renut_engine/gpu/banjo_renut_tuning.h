@@ -206,14 +206,23 @@ extern std::atomic<uint64_t> g_shared_reused, g_shared_uploaded;
 // sasrt-nx (2026-11-09; port 54): the draws so far (CountSharedConstants: every draw, the render thread only), for the
 // A/B halves' draws a frame and render-thread microseconds a draw.
 extern uint64_t g_ab_draws;
+// pgr3-nx (2026-12-02, the per-draw batch's #126): the render thread's per-draw counts on one cache line of their own,
+// added into the report's atomics once a frame (FlushDrawCounts, from StatsRenderThreadFrame): each count was a load
+// and a store of an atomic on a line of its own at every draw (the con65 / con67 profiles: 1-4 % of the functions that
+// count). The same totals in the 10 s lines (a frame's counts at most later).
+struct alignas(64) DrawCounts {
+  uint64_t shared_reused = 0, shared_uploaded = 0;
+  uint64_t pushed[4] = {};
+};
+extern DrawCounts g_draw_counts;
+void FlushDrawCounts();
 [[gnu::always_inline]] inline void CountSharedConstants(bool reused) {
-  // The A/B halves' draw count (a plain add) is kept with the counts off too (the base, port 244): a measured run's
-  // in-run A/B keeps its draws a frame and microseconds a draw.
-  ++g_ab_draws;
+  // The A/B halves' draw count is kept with the counts off too (the base, port 244): a measured run's in-run A/B keeps
+  // its draws a frame and microseconds a draw. pgr3-nx (2026-12-02, #143): counted by the caller (render/draw.cpp
+  // CountDrawShared, on the fast path's first line) and added into g_ab_draws once a frame by FlushDrawCounts.
   if (!Latch().counts)  // banjo-nx (2026-11-20, batch #4)
     return;
-  std::atomic<uint64_t> &c = reused ? g_shared_reused : g_shared_uploaded;
-  c.store(c.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+  ++(reused ? g_draw_counts.shared_reused : g_draw_counts.shared_uploaded);  // pgr3-nx (#126)
 }
 
 // banjo_renut_exact_streams (package 27): Renut keeps converted copies of vertex streams and index ranges whose guest
@@ -523,7 +532,7 @@ extern std::atomic<uint64_t> g_pushed[4];
 [[gnu::always_inline]] inline void CountPushedConstants(uint64_t bytes, int what) {
   if (!Latch().counts)  // banjo-nx (2026-11-20, batch #4)
     return;
-  g_pushed[what].store(g_pushed[what].load(std::memory_order_relaxed) + bytes, std::memory_order_relaxed);
+  g_draw_counts.pushed[what] += bytes;  // pgr3-nx (#126): into g_pushed once a frame
 }
 // banjo-nx (2026-10-19, render-thread proposal 23): upload ring bytes cleaned at the submits.
 void CountRingPublished(uint64_t bytes);
