@@ -43,7 +43,7 @@ SHIPPED = {
     'renut_shadow_resolution': '"1x"',
     'renut_ambient_occlusion': '"Half"',
     'renut_post_process_precision': '"Game"',
-    'frame_cap': '"Off"',
+    'frame_cap': '"Game"',
     'target_refreshRate': '-1',
     'masseffect_renderer_native': 'false',
     'gpu_plugin': '""',
@@ -52,6 +52,44 @@ SHIPPED = {
     'banjo_system_core_uam': 'false',
     'banjo_xma_frame_cache': 'false',
     'banjo_shader_misses': '"sdmc:/switch/pgr3-nx/shader_misses"',
+    # pgr3-nx (2026-12-02): these were set in dist/ by hand; the generator makes them now (COMMENTS, AFTER).
+    'banjo_renut_stream_cache_mb': '384',
+    'masseffect_io_ranges_mb': '512',
+    'masseffect_io_ranges_min_kb': '128',
+    'pgr3_io_async_min_kb': '64',
+    # pgr3-nx (2026-12-02, the user: "some lods are flashing ... get the lod tree flash fix from blur"): blur-nx's
+    # 9ef78183. Bizarre Creations' fades go through alpha to coverage; at MSAA 1x Renut made that an alpha test at 0.5,
+    # so a fading model vanished at half its fade and came back. The GPU's own coverage dither instead.
+    'banjo_renut_alpha_to_mask_test': 'false',
+    'banjo_deko3d_a2c_dither': 'true',
+}
+# The comments of keys SHIPPED sets: 'replace' the comment lines right above the key (the base's own would say the
+# opposite), 'append' to them, or (a key the base has not) the comment over the new key.
+COMMENTS = {
+    'banjo_renut_stream_cache_mb': ('append', (
+        '# pgr3-nx (2026-12-02, the console\'s London race: the cache full at 115 of 128 MB, 212 copies refused in 10 s,\n'
+        '# each converted and uploaded again every frame; the heap had 1.4 GB unused): 384 MB.\n')),
+    'masseffect_io_ranges_mb': ('replace', (
+        '# pgr3-nx (2026-12-02, the console\'s driving runs con20-con26): the race streams its track from NAME.stream2 on the\n'
+        '# Main XThread, rereading 80-99 % of it (the range cache at 64 MB thrashed: 8 % hits); 512 MB and a 128 KB floor\n'
+        '# (the governor drops it at the low mark). Its overlapped reads complete in the background, as on the Xbox 360\n'
+        '# (the game\'s APC then runs): the Main XThread no longer stands still for each 30-90 ms SD read.\n')),
+    'frame_cap': ('append', (
+        '# pgr3-nx: "Game", the game\'s own pace (PGR3 at 30 as on the 360; the user: "Keep 30 fps"); "Off" for up to 60.\n')),
+    'banjo_renut_alpha_to_mask_test': ('replace', (
+        '# Alpha to coverage with MSAA off (2026-12-02, blur-nx\'s fix of 2026-11-17 for its trees: the user saw LODs\n'
+        '# flashing). Bizarre Creations\' games fade models in and out through alpha to coverage; on the 360 (MSAA) a\n'
+        '# fading model goes see-through. As an alpha test at 0.5 (package 31\'s way, true here) a model vanished at half\n'
+        '# its fade and came back. Now the GPU\'s own coverage dither (banjo_deko3d_a2c_dither = true): a fading model is a\n'
+        '# fine dot pattern, leaf edges too. Blur\'s console A/B: 30.44 against 30.64 fps (noise), GPU +0.5 ms.\n')),
+    'banjo_deko3d_a2c_dither': ('replace', ''),  # (under banjo_renut_alpha_to_mask_test's comment)
+}
+# Keys the base has not, put right after another key's line (else before the first [section]).
+AFTER = {
+    'masseffect_io_ranges_mb': 'banjo_renut_stream_cache_mb',
+    'masseffect_io_ranges_min_kb': 'masseffect_io_ranges_mb',
+    'pgr3_io_async_min_kb': 'masseffect_io_ranges_min_kb',
+    'banjo_deko3d_a2c_dither': 'banjo_renut_alpha_to_mask_test',
 }
 PLAY = {'banjo_renut_diag_resolve_trace': 'false', 'banjo_renut_diag_gpu_shaders': 'false',
         'banjo_renut_diag_terrain': 'false', 'log_level': '"off"', 'banjo_show_profiler': 'false',
@@ -86,16 +124,32 @@ DROP = re.compile(r'^(katamari_\w+|banjo_cpu_native_sub_[0-9A-F]{8})\s*=.*$', re
 
 def apply(text, keys):
     """Sets each key: in place where the base has it at the top level, else before the first [section] (the
-    [input_p*] tables stay last: a key after a table header belongs to that table)."""
+    [input_p*] tables stay last: a key after a table header belongs to that table). A key in COMMENTS gets its comment
+    (replacing the comment lines right above it, if any)."""
     first_section = re.search(r'^\[', text, re.M)
     top_end = first_section.start() if first_section else len(text)
+
+    def key_line(key, end):
+        return re.compile(r'^([ \t]*)' + re.escape(key) + r'[ \t]*=.*$', re.M).search(text, 0, end)
+
     for k, v in keys.items():
-        pat = re.compile(r'^(\s*)' + re.escape(k) + r'\s*=.*$', re.M)
-        m = pat.search(text, 0, top_end)
+        m = key_line(k, top_end)
+        mode, comment = COMMENTS.get(k, ('replace', None))
         if m:
-            text = text[:m.start()] + f'{m.group(1)}{k} = {v}' + text[m.end():]
+            start = m.start()
+            if comment is not None and mode == 'replace':  # the comment block right above the key, replaced
+                while start > 0:
+                    prev = text.rfind('\n', 0, start - 1) + 1
+                    if text[prev:start].startswith('#'):
+                        start = prev
+                    else:
+                        break
+            text = text[:start] + (comment or '') + f'{m.group(1)}{k} = {v}' + text[m.end():]
+        elif k in AFTER and key_line(AFTER[k], top_end):
+            a = key_line(AFTER[k], top_end)
+            text = text[:a.end()] + f'\n{comment or ""}{k} = {v}' + text[a.end():]
         else:
-            text = text[:top_end].rstrip('\n') + f'\n{k} = {v}\n\n' + text[top_end:]
+            text = text[:top_end].rstrip('\n') + f'\n{comment or ""}{k} = {v}\n\n' + text[top_end:]
         first_section = re.search(r'^\[', text, re.M)
         top_end = first_section.start() if first_section else len(text)
     return text

@@ -712,6 +712,29 @@ inflated) and zlib 9 is near what they allow: about 5 % (~200 MB over the zlib a
 of reading) is not worth repacking them. In the London race (play_20261202b) the two loader threads spent about 20 % of
 a core in the inflate (Tokyo's route: 0.4 %), on the cores the game thread uses: the native inflate is the useful part.
 
+**The native inflate** (2026-12-02, the user: "let's do this A native inflate using the system's zlib"):
+`app/src/cpu/hot/pgr3_hand_inflate.h` (was pgr3_hand_lzx.h) in front of sub_821B12D0's copy, `app/src/pgr3_inflate.cpp`
+on devkitPro's portlibs zlib 1.3.1 (`libz.a`, linked on the Switch only). A call on a fresh stream (mode HEAD, a zlib
+header, no window yet, windowBits 8-15) holding the whole stream and room for all of its output is decoded by the host's
+zlib straight into the guest's buffer, and the z_stream and inflate_state fields are set as zlib 1.2.1 leaves them at
+DONE; Z_STREAM_END. Anything else declines and the copy runs (the streaming caller's later calls, raw or gzip wrapping,
+a stream that does not end in the call, overlapping buffers). Inexact (hand.txt): zlib's own scratch (the last block's
+Huffman tables) is not rebuilt; only zlib reads it, only before DONE. Verified on the console (con62_inflate, Tokyo's
+route to the in-car view, `pgr3_inflate_verify = 3000`: the original runs and the host's decode of the same input is
+compared with what it left): **3,000 calls compared, 0 differ** (output bytes, the return value, every z_stream and
+state field listed above), 56 that the native would have declined (the copy decodes those as before). Its speed is
+measured with the next race run (the verify run ran the original for its 3,000 calls).
+
+### Fading models: alpha to coverage at MSAA 1x (2026-12-02, the user: "some lods are flashing ... get the lod tree flash fix from blur")
+
+Blur's trees (blur-nx 9ef78183, 2026-11-17): Bizarre Creations fades models in and out through alpha to coverage, and
+Renut at MSAA 1x made that an alpha test at 0.5 (`banjo_renut_alpha_to_mask_test`, package 31): a fading model vanished
+at half its fade and came back. PGR3 draws with alpha to coverage too (116 such pipelines in the London race,
+play_20261202b). Now as Blur ships: `banjo_renut_alpha_to_mask_test = false`, `banjo_deko3d_a2c_dither = true` (the
+GPU's coverage dither: a fading model is a fine dot pattern, leaf edges too), in app/pgr3_switch_defaults.toml and the
+generated tomls (tools/make_pgr3_tomls.py, which now also makes the keys that had been set in dist/ by hand). A picture
+change the user asked for; not yet seen on the console by me. For the base: handoff 22 (out/handoffs/for_base_23eb87a4).
+
 ### The in-car camera (fixed) and the XMA decoder's rare crash (open) (2026-12-02)
 
 **Fixed: the cockpit view and the drivers' vertex explosions were one fault, the code generator's vupkd3d128 type 6.**

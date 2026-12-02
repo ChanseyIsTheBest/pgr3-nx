@@ -340,10 +340,13 @@ renut_post_process_precision = "Game"
 # and hid the river water on deko3d). banjo_gpu_blend_skip above is our native renderer's now; this is Renut's.
 # configs/banjo_renut_blendskip_ab.toml turns it on again, switched every 4 s, for a comparison only.
 banjo_renut_blend_skip = false
-# Package 31 (2026-10-18, the visual fixes; docs/deko3d-renderer.md section 12). Alpha to coverage with MSAA off is an
-# alpha test at 0.5, as the native renderer does: the GPU's own dither drew the grass, fur and foliage edges as a checker
-# pattern (the "non-square pixels"). configs/banjo_renut_a2c_dither.toml has the old way.
-banjo_renut_alpha_to_mask_test = true
+# Alpha to coverage with MSAA off (2026-12-02, blur-nx's fix of 2026-11-17 for its trees: the user saw LODs
+# flashing). Bizarre Creations' games fade models in and out through alpha to coverage; on the 360 (MSAA) a
+# fading model goes see-through. As an alpha test at 0.5 (package 31's way, true here) a model vanished at half
+# its fade and came back. Now the GPU's own coverage dither (banjo_deko3d_a2c_dither = true): a fading model is a
+# fine dot pattern, leaf edges too. Blur's console A/B: 30.44 against 30.64 fps (noise), GPU +0.5 ms.
+banjo_renut_alpha_to_mask_test = false
+banjo_deko3d_a2c_dither = true
 # The depth resolve's words carry the stencil, whose bit the depth of field tests to keep the characters sharp (Kazooie
 # blurred in close-ups without it). configs/banjo_renut_words_no_stencil.toml has the old way.
 banjo_renut_depth_words_stencil = true
