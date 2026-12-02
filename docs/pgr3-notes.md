@@ -733,3 +733,26 @@ most, into raw_frame_ or padding), the GPU region's chunk release (after the sub
 switchable change of 2026-12-02 off. The pattern is a heap corruption with the XMA frame as its victim. Next: a build
 with PLUME_DEKO3D_GUARDS (guard bytes after GPU blocks, checked) and heap checks around the XMA objects, or an ASan PC
 run to a race.
+
+**The XMA crash, read again and hardened (2026-12-02 afternoon).** The con52 report symbolised with its build's ELF:
+the fault is at the return of `av_buffer_unref` in av_frame_unref.part.0's side-data loop (0x207cb50), i.e. freeing
+the frame's side data. That side data is FFmpeg's own: with AV_CODEC_FLAG2_SKIP_MANUAL (OpenCodec sets it) decode.c
+gives every decoded audio frame a SKIP_SAMPLES side data, and our AVFrame kept it, its two buffer references and its
+decode data until the context's next decode, which in PGR3 is minutes later (3 XMA kicks in the 110 s before a race).
+Both crashes came at the race's first XMA sounds, the race's load (heavy streaming and allocation) in between. Read and
+ruled out this time: a second decoder of one context (the worker, the kick and the lock paths all go through Work under
+the context's lock), FFmpeg built without threads (the Switch config is Linux's: HAVE_PTHREADS 1), wrapped malloc
+(only libnx calls are wrapped), the music player (one thread per song sequence; UnregisterClient waits for a running
+callback), the contexts' storage (a fixed array of 320), FFmpeg's buffer pool lifetime, save_bits and the frame sizes
+(bounded). What is left is something writing over long-lived small heap blocks, the XMA frame's being the ones found.
+Changes (sdk/src/audio/xma_context.cpp, context.h; the decoded samples are the same): the frame is released
+(`av_frame_unref`) right after its samples are copied, in the decode, the cache's catch-up and the chain check, so no
+FFmpeg frame block outlives a decode; DecodePacket checks the frame is empty and, if not, logs its words ("its FFmpeg
+frame was written by something else") and decodes into a fresh one instead of letting FFmpeg free what it found;
+xma_frame_ holds the largest packet (1 + 4097 bytes: the array was one byte short) and FFmpeg's 64 bytes of padding, as
+does cache_prev_packet_. If the writer exists elsewhere it may now hit something else: a crash at another site, or the
+check's log line, is the next clue.
+Console, the hardened build (renut_xma_harden, the card's NRO since): three race starts (con58_xma1b-3b), no crash, the
+check silent; in the race the XMA worker decodes 850-1,150 contexts a second (the "3 kicks in 110 s" is the menus
+only), so the risky moment is the race's first decodes after the load. Three runs cannot prove a fault seen twice in
+about 55 gone: the next crash at this site, or the check's line, says more.
