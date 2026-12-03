@@ -14,7 +14,7 @@ import re
 
 LINE = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\]')
 WIN = re.compile(r'\] 10\.0 s: (\d+) game frames \(([0-9.]+) fps\), render thread busy ([0-9.]+) ms a frame '
-                 r'\(\d+ frames\), GPU ([0-9.]+) ms a frame')
+                 r'\(\d+ frames\), GPU ([0-9.]+) ms a frame \(\d+ frames\); (\d+) draws')
 PROF = re.compile(r'GPU profile: ([0-9.]+) ms per frame over (\d+) frames')
 PASS = re.compile(r'^\s+([0-9.]+) ms\s+(.*?)(?:\s+\(([0-9.]+) draws a frame\))?\s*$')
 
@@ -38,7 +38,8 @@ def read(path):
             sec = (t - t0).total_seconds()
             w = WIN.search(ln)
             if w:
-                wins.append((sec, int(w.group(1)), float(w.group(2)), float(w.group(3)), float(w.group(4))))
+                wins.append((sec, int(w.group(1)), float(w.group(2)), float(w.group(3)), float(w.group(4)),
+                             int(w.group(5))))
             p = PROF.search(ln)
             if p:
                 n = int(p.group(2))
@@ -85,6 +86,21 @@ def main():
             else:
                 cells.append(' ' * 17)
         print(f'{k:6.0f}    ' + ' | '.join(f'{c:>22}' for c in cells))
+    # windows where every run drew the same number of draws: the same work (a deterministic stretch), the fair compare
+    same = []
+    for k in keys:
+        if not a.t0 <= k <= a.t1:
+            continue
+        ws = [next((w for w in r[0] if abs(w[0] - k) < 5), None) for r in runs]
+        if all(ws) and ws[0][5] > 1000 and max(w[5] for w in ws) - min(w[5] for w in ws) <= 0.005 * ws[0][5]:
+            same.append(ws)
+    if same and len(runs) > 1:
+        print(f'{len(same)} windows with the same draw count (within 0.5 %) in every run (the same work):')
+        for j, n in enumerate(names):
+            fr = sum(ws[j][1] for ws in same)
+            rr = sum(ws[j][3] * ws[j][1] for ws in same)
+            gg = sum(ws[j][4] * ws[j][1] for ws in same)
+            print(f'   {n}: render {rr / fr:.2f} ms, GPU {gg / fr:.2f} ms a frame')
     for j, n in enumerate(names):
         fr, rr, gg, c = tot[j]
         if fr:

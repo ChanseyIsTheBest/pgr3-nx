@@ -44,7 +44,7 @@ def ir_of(text, stage='frag', flags=None):
     with tempfile.TemporaryDirectory() as tmp:
         src, dst = os.path.join(tmp, 'v.glsl'), os.path.join(tmp, 'v.dksh')
         open(src, 'w', encoding='utf-8', newline='\n').write(text)
-        env = dict(os.environ, UAM_IR_DEBUG='1', NV50_PROG_DEBUG_NO_COLORS='1', UAM_IR_PHI_PREDS='1')
+        env = dict(os.environ, UAM_IR_DEBUG='1', NV50_PROG_DEBUG_NO_COLORS='1', UAM_IR_PHI_PREDS='1', UAM_IR_HEX_IMM='1')
         if flags is not None:
             env['UAM_BANJO_FLAGS'] = str(flags)
         r = subprocess.run([UAM, '-s', stage, '-o', dst, src], capture_output=True, text=True, env=env)
@@ -95,8 +95,8 @@ def parse(ir):
             continue
         m = re.match(r'^ -> BB:(\d+) \((\w+)\)', line)
         if m and cur is not None:
-            if m.group(2) == 'back':
-                raise RuntimeError('a loop (back edge): not supported')
+            # a back edge is refused only if a lane takes it (Run.run: 'a branch backwards'); the loops Mesa makes of a
+            # switch or a do-while(false) never go round
             bbs[cur]['succ'].append(int(m.group(1)))
             continue
         m = re.match(r'^\s*\d+: (.*?)\s*(?:- #\s*)?\(\d+\)\s*$', line)
@@ -126,12 +126,14 @@ def parse_ins(body):
         i += 1
     ins.op = t[i]
     i += 1
-    if ins.op in ('bra',):
+    if ins.op in ('bra', 'break', 'cont'):  # break / cont: to the prebreak / precont block
         ins.target = int(t[i].split(':')[1])
+        return ins
+    if ins.op in ('prebreak', 'precont'):
         return ins
     if ins.op in ('discard', 'exit', 'join', 'joinat', 'quadon', 'quadpop', 'nop'):
         return ins
-    if ins.op in ('prebreak', 'precont', 'break', 'cont', 'preret', 'ret', 'call', 'precall'):
+    if ins.op in ('preret', 'ret', 'call', 'precall'):
         raise RuntimeError('a loop or call (' + ins.op + '): not supported')
     if ins.op in ('vfetch', 'export'):
         # vfetch u64 { %r %r } a[0x2fc] / vfetch u32 %r a[..]; export b128 # o[0x80] %r %r %r %r
@@ -357,6 +359,8 @@ class Run:
             v = self.inp.word('a', np.full(self.n, int(m.group(2), 0), np.uint64), 'float')
         elif name.startswith('0x'):
             v = np.full(self.n, int(name, 16) & 0xFFFFFFFF, np.uint32)
+        elif name.startswith('f0x'):  # a float immediate's exact bits (UAM_IR_HEX_IMM)
+            v = np.full(self.n, int(name[1:], 16) & 0xFFFFFFFF, np.uint32)
         elif name.startswith('$'):
             v = np.zeros(self.n, np.uint32)
         else:
@@ -397,13 +401,13 @@ class Run:
         taken = {}
         for ins in bb['ins']:
             m = mask & self.alive
-            if ins.pred is not None and ins.op not in ('bra',):
+            if ins.pred is not None and ins.op not in ('bra', 'break', 'cont'):
                 p = self.reg.get(ins.pred, np.zeros(self.n, bool))
                 m = m & (~p if ins.pneg else p)
             op = ins.op
-            if op in ('join', 'joinat', 'nop', 'quadon', 'quadpop'):
+            if op in ('join', 'joinat', 'nop', 'quadon', 'quadpop', 'prebreak', 'precont'):
                 continue
-            if op == 'bra':
+            if op in ('bra', 'break', 'cont'):
                 if ins.pred is None:
                     taken[ins.target] = taken.get(ins.target, np.zeros(self.n, bool)) | m
                     mask = mask & False
@@ -517,7 +521,9 @@ class Run:
             else:
                 x = f32(v) if stp == 'f32' else (v.view(np.int32).astype(np.float64) if stp == 's32' else v.astype(np.float64))
                 with np.errstate(all='ignore'):
-                    x = np.nan_to_num(np.trunc(x), nan=0.0)
+                    rnd = np.floor if 'rm' in ins.flags else np.ceil if 'rp' in ins.flags else \
+                        np.rint if ('rn' in ins.flags or 'rni' in ins.flags) else np.trunc  # rz / rzi / none
+                    x = np.nan_to_num(rnd(x), nan=0.0)
                     if dt.startswith('s'):
                         r = np.clip(x, -2**31, 2**31 - 1).astype(np.int64).astype(np.int32).view(np.uint32)
                     else:
@@ -543,13 +549,31 @@ class Run:
                 cur = self.out.get(name, np.zeros(self.n, np.uint32))
                 self.out[name] = np.where(m, self.read(s, as_float=False), cur)
             return
-        if op == 'xmad':  # deterministic stand-in (16-bit multiply-adds feed addresses): the same on both sides
-            xs = [self.read(s, as_float=False).astype(np.uint64) for s in ins.srcs]
-            key = np.uint64(zlib.crc32(' '.join(ins.flags).encode()))
-            h = key
-            for x in xs:
-                h = _mix(h ^ (x * np.uint64(0x9E3779B1)))
-            self.write(ins.dsts[0], (h & np.uint64(0xFFFFFFFF)).astype(np.uint32), m)
+        if op == 'xmad':  # Maxwell XMAD: 16-bit halves (h0 / h1 for a then b), .PSL, .CBCC, .CLO / .CHI, .MRG
+            a_, b_, c_ = (self.read(s, as_float=False).astype(np.uint64) for s in ins.srcs[:3])
+            hs = [f for f in ins.flags if f in ('h0', 'h1')]
+            ha = len(hs) > 0 and hs[0] == 'h1'
+            hb = len(hs) > 1 and hs[1] == 'h1'
+            M16, M32 = np.uint64(0xFFFF), np.uint64(0xFFFFFFFF)
+            a16 = ((a_ >> np.uint64(16)) if ha else a_) & M16
+            b16 = ((b_ >> np.uint64(16)) if hb else b_) & M16
+            if dt.startswith('s'):  # signed 16-bit halves
+                a16 = np.where(a16 >= np.uint64(0x8000), a16 + np.uint64(0xFFFFFFFFFFFF0000), a16)
+                b16 = np.where(b16 >= np.uint64(0x8000), b16 + np.uint64(0xFFFFFFFFFFFF0000), b16)
+            p = (a16 * b16) & M32
+            if 'psl' in ins.flags:
+                p = (p << np.uint64(16)) & M32
+            cv = c_ & M32
+            if 'clo' in ins.flags:
+                cv = cv & M16
+            elif 'chi' in ins.flags:
+                cv = cv >> np.uint64(16)
+            elif 'cbcc' in ins.flags:
+                cv = (cv + (b_ << np.uint64(16))) & M32
+            r = (p + cv) & M32
+            if 'mrg' in ins.flags:
+                r = (r & M16) | ((b_ & M16) << np.uint64(16))
+            self.write(ins.dsts[0], r.astype(np.uint32), m)
             return
         if op == 'permt':  # PRMT, default mode: byte k of d = byte (sel >> 4k) & 7 of {b, a}
             a_, sel, b_ = (self.read(s, as_float=False).astype(np.uint64) for s in ins.srcs[:3])

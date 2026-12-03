@@ -6042,9 +6042,120 @@ public:
    unsigned folded = 0;
 };
 
+// pgr3-nx (2026-12-03): a select whose condition is a constant (an immediate, or a register a mov of one gave: the
+// output trim's and the bound fetches' conditions that folded only after the selects were made) is a mov of the side it
+// picks: dst = (src2 cc 0) ? src0 : src1, as nv50_ir_from_tgsi.cpp's CMP / UCMP make it. Exact. Banjo flag 67108864 off.
+static bool constSelectValue(Value *v, uint32_t &out)
+{
+   if (!v)
+      return false;
+   if (v->reg.file == FILE_IMMEDIATE) {
+      out = v->reg.data.u32;
+      return true;
+   }
+   Instruction *d = v->getUniqueInsn();
+   if (d && d->op == OP_MOV && d->predSrc < 0 && d->srcExists(0) && !d->srcExists(1) && !d->src(0).mod &&
+       d->getSrc(0)->reg.file == FILE_IMMEDIATE && typeSizeof(d->dType) == 4) {
+      out = d->getSrc(0)->reg.data.u32;
+      return true;
+   }
+   return false;
+}
+
+static int constSelectCompare(CondCode cc, DataType ty, uint32_t bits)
+{
+   bool lt, eq, gt, unord = false;
+   if (ty == TYPE_F32) {
+      float f;
+      memcpy(&f, &bits, 4);
+      if (f != f) {
+         unord = true;
+         lt = eq = gt = false;
+      } else {
+         lt = f < 0.0f;
+         eq = f == 0.0f;
+         gt = f > 0.0f;
+      }
+   } else if (ty == TYPE_S32) {
+      const int32_t s = int32_t(bits);
+      lt = s < 0;
+      eq = s == 0;
+      gt = s > 0;
+   } else if (ty == TYPE_U32) {
+      lt = false;
+      eq = bits == 0;
+      gt = bits != 0;
+   } else {
+      return -1;
+   }
+   switch (cc) {
+   case CC_LT: return lt;
+   case CC_LE: return lt || eq;
+   case CC_GT: return gt;
+   case CC_GE: return gt || eq;
+   case CC_EQ: return eq;
+   case CC_NE: return !unord && !eq;
+   case CC_LTU: return lt || unord;
+   case CC_LEU: return lt || eq || unord;
+   case CC_GTU: return gt || unord;
+   case CC_GEU: return gt || eq || unord;
+   case CC_EQU: return eq || unord;
+   case CC_NEU: return !eq;
+   default: return -1;
+   }
+}
+
+static unsigned constSelects(Function *fn)
+{
+   unsigned folded = 0;
+   for (ArrayList::Iterator bi = fn->allBBlocks.iterator(); !bi.end(); bi.next()) {
+      BasicBlock *bb = BasicBlock::get(reinterpret_cast<Graph::Node *>(bi.get()));
+      for (Instruction *i = bb->getEntry(); i; i = i->next) {
+         if (i->op != OP_SLCT || !i->asCmp() || i->predSrc >= 0 || !i->srcExists(2) || i->src(2).mod)
+            continue;
+         uint32_t c;
+         if (!constSelectValue(i->getSrc(2), c))
+            continue;
+         const int taken = constSelectCompare(i->asCmp()->setCond, i->sType, c);
+         if (taken < 0)
+            continue;
+         const int side = taken ? 0 : 1;
+         if (i->src(side).mod)
+            continue;
+         static const bool dbg = getenv("UAM_CONSTSEL_DEBUG") != NULL;  // the PC tool
+         if (dbg) {
+            fprintf(stderr, "CONSTSEL side %d: d %d/%d s %d c=%08x src0 file %d src1 file %d def file %d size %d bb %d\n",
+                    side, int(i->dType), int(i->defExists(1)), int(i->sType), c, int(i->getSrc(0)->reg.file),
+                    int(i->getSrc(1)->reg.file), int(i->getDef(0)->reg.file), int(i->getDef(0)->reg.size),
+                    i->bb ? i->bb->getId() : -1);
+            fflush(stderr);
+         }
+         // Its readers take the picked value (an immediate through a mov of its own: not every operand slot takes one);
+         // the select, read by nothing now, goes in the next DeadCodeElim. (Not turned into a mov in place: a
+         // CmpInstruction released as a plain one corrupted the instruction pools.)
+         Value *v = i->getSrc(side);
+         if (!i->defExists(0) || i->defExists(1) || i->getDef(0)->reg.file != FILE_GPR)
+            continue;
+         if (v->reg.file == FILE_GPR) {
+            i->def(0).replace(i->src(side), false);
+         } else {
+            BuildUtil bld(fn->getProgram());
+            bld.setPosition(i, false);
+            LValue *t = bld.getSSA(typeSizeof(i->dType));
+            bld.mkMov(t, v, i->dType);
+            i->def(0).replace(ValueRef(t), false);
+         }
+         ++folded;
+      }
+   }
+   return folded;
+}
+
 bool
 SelectArms::visit(Function *fn)
 {
+   if (!(banjoFlags & 67108864))
+      folded += constSelects(fn);
    std::vector<Instruction *> all;
    for (ArrayList::Iterator bi = fn->allBBlocks.iterator(); !bi.end(); bi.next()) {
       BasicBlock *bb = BasicBlock::get(reinterpret_cast<Graph::Node *>(bi.get()));

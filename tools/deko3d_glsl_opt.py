@@ -4810,7 +4810,210 @@ def pass_negabs(text):
     return text[:a] + body + text[b:]
 
 
-PGR3_ROUND = ['nan7e3', 'selarm', 'negabs']
+def pass_dowhile2(text):
+    """pass dowhile leaves a `do { ... } while(false)` whose exits break from inside a nested if: the bound vertex
+    fetches' format decode (`if (signed) { if (int) { x = ...; break; } ...; break; }`), which uam compiles as a loop
+    (PBK, BRK) and whose conditions, constants of the variant once the fetch's type word is (920-923, 980-984), it folds
+    only after its loop structure is fixed: the branches stay (vs_CAFD4C85's 101 a vertex). An exit `if (c) { ...; break; }`
+    whose body breaks again inside is made if / else recursively: its body as a do's body (its own nested exits nested in
+    turn), the rest of ours in the else. The same statements run on each path in the same order. Exact."""
+    def convert(body):
+        stmts = _statements(body)
+        if stmts is None:
+            return None
+        pieces = []
+        for idx, (a, b) in enumerate(stmts):
+            st = body[a:b]
+            ls = body.rfind('\n', 0, a) + 1
+            ind = body[ls:a] if not body[ls:a].strip() else ''
+            last = idx == len(stmts) - 1
+            if st.strip() == 'break;':
+                if not last:
+                    return None
+                pieces.append(('end', None))
+                continue
+            if st.startswith('if'):
+                p0 = st.index('(')
+                p1 = matching(st, p0, '(', ')')
+                k = st.index('{', p1)
+                e = matching(st, k, '{', '}')
+                inner = st[k + 1:e]
+                rest = st[e + 1:].strip()
+                istmts = _statements(inner)
+                if istmts and inner[istmts[-1][0]:istmts[-1][1]].strip() == 'break;' and not rest:
+                    head = inner[:istmts[-1][0]]
+                    if _breaks_outside_loops(head):
+                        sub = convert(inner)
+                        if sub is None:
+                            return None
+                        head = '\n' + sub
+                    pieces.append(('exit', (ind, st[:p1 + 1], head)))
+                    continue
+            if _breaks_outside_loops(st):
+                return None
+            pieces.append(('stmt', ind + st))
+        if any(k == 'end' for k, _ in pieces[:-1]):
+            return None
+        out = ''
+        for kind, val in reversed(pieces):
+            if kind == 'end':
+                continue
+            if kind == 'stmt':
+                out = val + '\n' + out
+            else:
+                ind, cond, head = val
+                out = f'{ind}{cond}\n{ind}{{{head.rstrip()}\n{ind}}}\n{ind}else\n{ind}{{\n{out}{ind}}}\n'
+        return out
+
+    def body(b):
+        pos = 0
+        while True:
+            m = DO_RE.search(b, pos)
+            if not m:
+                return b
+            open_i = b.index('{', m.end() - 1)
+            close_i = matching(b, open_i, '{', '}')
+            if close_i < 0:
+                return b
+            wm = re.match(r'\s*while\s*\(\s*false\s*\)\s*;', b[close_i + 1:])
+            if not wm:
+                pos = m.end()
+                continue
+            inner = b[open_i + 1:close_i]
+            if re.search(r'\bcontinue\b', inner):
+                pos = m.end()
+                continue
+            new = convert(inner)
+            if new is None:
+                pos = m.end()
+                continue
+            ind = m.group(1)
+            b = b[:m.start()] + f'\n{ind}{{\n' + new + f'{ind}}}' + b[close_i + 1 + wm.end():]
+            pos = m.start()
+    return map_main(text, body)
+
+
+_SW_RE = re.compile(r'\n([ \t]*)switch \((_\d+)\)\n\1\{')
+
+
+def pass_switchif(text):
+    """A `switch (v)` whose every case is a block ending in its only break (no fall-through: the bound vertex fetches'
+    format decode) as `if (v == a || v == b) {...} else if ... else {default}`. Mesa lowers a switch to a loop with a
+    fall-through flag, which uam keeps whole even when v is a constant of the variant (the fetch's type word, 920-923,
+    980-984): its compares fold to `set neu 0 0` and the branches on them stay (vs_CAFD4C85's ~100 a vertex). An if on a
+    constant goes in Mesa's own folding. v is read once either way (a variable); the same case runs. Exact."""
+    def convert_switch(b, m):
+        ind, var = m.group(1), m.group(2)
+        open_i = b.index('{', m.end() - 1)
+        close_i = matching(b, open_i, '{', '}')
+        if close_i < 0:
+            return None
+        inner = b[open_i + 1:close_i]
+        pos = 0
+        cases = []  # ([labels], body or None for default)
+        labels = []
+        is_default = False
+        while True:
+            mm = re.match(r'\s*(case (\d+)u?:|default:)', inner[pos:])
+            if not mm:
+                break
+            if mm.group(1) == 'default:':
+                is_default = True
+            else:
+                labels.append(mm.group(2) + 'u')
+            pos += mm.end()
+            nm = re.match(r'\s*\{', inner[pos:])
+            if not nm:
+                continue  # several labels for one block
+            k = pos + nm.end() - 1
+            e = matching(inner, k, '{', '}')
+            if e < 0:
+                return None
+            blk = inner[k + 1:e]
+            st = _statements(blk)
+            if not st or blk[st[-1][0]:st[-1][1]].strip() != 'break;':
+                return None
+            head = blk[:st[-1][0]]
+            if _breaks_outside_loops(head):
+                return None
+            cases.append((labels, is_default, head))
+            labels, is_default = [], False
+            pos = e + 1
+        if inner[pos:].strip() or labels or not cases:
+            return None
+        out = ''
+        default = [c for c in cases if c[1]]
+        plain = [c for c in cases if not c[1]]
+        if len(default) > 1:
+            return None
+        for n, (labs, _, head) in enumerate(plain):
+            if not labs:
+                return None
+            cond = ' || '.join(f'{var} == {lab}' for lab in labs)
+            kw = 'if' if n == 0 else 'else if'
+            out += f'{ind}{kw} ({cond})\n{ind}{{{head.rstrip()}\n{ind}}}\n'
+        if default:
+            labs, _, head = default[0]
+            extra = ' || '.join(f'{var} == {lab}' for lab in labs)
+            if plain:
+                out += f'{ind}else\n{ind}{{{head.rstrip()}\n{ind}}}\n'
+            else:
+                out += f'{ind}{{{head.rstrip()}\n{ind}}}\n'
+        return b[:m.start()] + '\n' + out.rstrip('\n') + b[close_i + 1:]
+
+    def body(b):
+        pos = 0
+        while True:
+            m = _SW_RE.search(b, pos)
+            if not m:
+                return b
+            new = convert_switch(b, m)
+            if new is None:
+                pos = m.end()
+                continue
+            b = new
+            pos = m.start()
+    return map_main(text, body)
+
+
+def pass_vfetchpgr3(text):
+    """The base's pass vfetch (constants 1361 + k: bound fetch k's index, offset and stride, from render/draw.cpp) on
+    this port's form of the bound fetch: its index taken from the type word when bit 30 is set (27fd1f28), else the slot's
+    `.x`, so the base's `576u + (v[66 + k].x * 4u)` site never matched and every vertex read the offset and stride from
+    the shared constants. `g_UboShared.v[66 + k].x / .y / .z` become the base's DK_BF_IDX / OFF / STRIDE (the constant
+    when the draw's word has them, else the same read). Vertex shaders only."""
+    if 'g_ssasrBF' in text or 'g_UboShared.v[66u].y' not in text or '>> 30u) & 1u) != 0u' not in text:
+        return text
+    span = main_span(text)
+    if not span:
+        return text
+    a, b = span
+    body = text[a:b]
+    used = []
+    for k in range(16):
+        row = 66 + k
+        if f'g_UboShared.v[{row}u].y' in body or f'g_UboShared.v[{row}u].z' in body:
+            body = body.replace(f'g_UboShared.v[{row}u].x', f'DK_BF_IDX{k}')
+            body = body.replace(f'g_UboShared.v[{row}u].y', f'DK_BF_OFF{k}')
+            body = body.replace(f'g_UboShared.v[{row}u].z', f'DK_BF_STRIDE{k}')
+            used.append(k)
+    if not used:
+        return text
+    decl = ''
+    for k in used:
+        row = 66 + k
+        decl += (f'#ifndef SPIRV_CROSS_CONSTANT_ID_{1361 + k}\n#define SPIRV_CROSS_CONSTANT_ID_{1361 + k} 0u\n#endif\n'
+                 f'const uint g_ssasrBF{k} = SPIRV_CROSS_CONSTANT_ID_{1361 + k};\n'
+                 f'#define DK_BF_IDX{k} (((g_ssasrBF{k} & 32u) != 0u) ? (64u + (g_ssasrBF{k} & 31u)) : '
+                 f'g_UboShared.v[{row}u].x)\n'
+                 f'#define DK_BF_OFF{k} (((g_ssasrBF{k} & 64u) != 0u) ? ((g_ssasrBF{k} >> 8u) & 255u) : '
+                 f'g_UboShared.v[{row}u].y)\n'
+                 f'#define DK_BF_STRIDE{k} (((g_ssasrBF{k} & 64u) != 0u) ? ((g_ssasrBF{k} >> 16u) & 255u) : '
+                 f'g_UboShared.v[{row}u].z)\n')
+    return insert_before_main(text[:a] + body + text[b:], decl)
+
+
+PGR3_ROUND = ['nan7e3', 'selarm', 'negabs', 'dowhile2', 'switchif', 'vfetchpgr3']
 
 
 PASSES = [
@@ -4833,7 +5036,9 @@ PASSES = [
     ('alphamask', pass_alphamask),
     ('earlyhoist', pass_earlyhoist),
     ('ifmerge', pass_ifmerge),
+    ('switchif', pass_switchif),  # pgr3-nx (2026-12-03): the shader round, before dowhile
     ('dowhile', pass_dowhile),
+    ('dowhile2', pass_dowhile2),  # pgr3-nx (2026-12-03): the shader round, after dowhile
     ('selsame', pass_selsame),
     ('deadcomp', pass_deadcomp),
     ('selarm', pass_selarm),  # pgr3-nx (2026-12-03): the shader round, before guardsel
@@ -4866,6 +5071,7 @@ PASSES = [
     ('stack3d', pass_stack3d),  # sasrt-nx (2026-11-08): the third GPU round, constants 934-936
     ('fetchendian', pass_fetchendian),  # sasrt-nx (2026-11-08): the third GPU round, constants 937-939
     ('vfetch', pass_vfetch),  # ssasr-nx (2026-11-30): the shader census, constants 1361-1377, 980-984, 1389-1395 (A/B 308-311)
+    ('vfetchpgr3', pass_vfetchpgr3),  # pgr3-nx (2026-12-03): the shader round, after the base's vfetch
     ('expfmt', pass_expfmt),  # sasrt-nx (2026-11-08): the third GPU round, constants 940-943
     ('logrsqabs', pass_logrsqabs),  # asura-nx: avoid NaN on negative log2/inversesqrt inputs (ASURA_LOG_RSQ_ABS=1)
     ('vskill', pass_vskill),  # vivapinata-nx (2026-11-03): last
@@ -4901,8 +5107,7 @@ STAGE_OF['twinsel'] = 'frag'  # banjo-nx (2026-11-23)
 STAGE_OF['rcpzero'] = 'frag'  # S4ep2-XBLA-nx
 STAGE_OF['dmc_pwl_fast'] = 'frag'  # dmc_devil-nx
 STAGE_OF['nan7e3'] = 'frag'  # pgr3-nx (2026-12-03)
-STAGE_OF['selarm'] = 'frag'  # pgr3-nx (2026-12-03): pixel shaders only (tools/nvir_equiv.py runs no loops)
-STAGE_OF['negabs'] = 'frag'  # pgr3-nx (2026-12-03)
+STAGE_OF['vfetchpgr3'] = 'vert'  # pgr3-nx (2026-12-03)
 STAGE_OF['scalespec'] = 'frag'  # ssasr-nx (2026-11-30): the words are the pixel shader's fetches'
 STAGE_OF['vfetch'] = 'vert'  # ssasr-nx (2026-11-30): bound fetches are the vertex shader's
 STAGE_OF['sizert'] = 'frag'  # ssasr-nx (2026-11-30): constant 1360 is set for the pixel shader

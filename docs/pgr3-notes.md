@@ -964,3 +964,51 @@ again, its log's `[levels]` and async lines at that second say whether a read wa
 city select opened the movies under their first ids (4-10, `in_tokyo.bik` decoded, no "not open"), the video wall
 playing (out/album_20261203/con93): the menu movie fix confirmed. The card has renut_pgo6_use.nro and the player's
 pgr3.toml.
+
+### The shader round and the base's shader sync (2026-12-03; the user: "25 shader optimisations go", then 50, A/B tested)
+
+**The base synced** (b61b0c52): the renderer, plume, XenosRecomp, uam and the shader tools from the base at ea6c2573
+(ports 461-525), a three-way merge from 7455b9c9. Its first run crashed at the first stored compile: the base's DKSH
+cache sync thread was detached, and this libnx has no pthread_detach (fixed: never detached).
+
+**Exact by check, not by argument.** tools/nvir_equiv.py runs uam's final nv50 IR (UAM_IR_DEBUG=1; uam prints each phi
+source's block with UAM_IR_PHI_PREDS and float immediates' bits with UAM_IR_HEX_IMM) on 8,192 random inputs per variant,
+NaN / infinities / -0 / denormals among them, with Maxwell's FMNMX, .SAT, XMAD, PRMT, ftz and fused mad; branches and
+the loops Mesa makes of a switch or a do-while(false) (refused only if one goes round). tools/pgr3_shader_equiv.py
+compares two GLSL trees, or one tree under two uam flag sets, on every console variant (deko3d_variants.txt).
+Not checkable there: a constant the renderer guarantees equals a shared word (vfetchpgr3), and the preshader's registers.
+
+**The passes** (GPU-weighted instructions on the console's variants; all exact on every variant checked):
+
+| pass | where | effect |
+|---|---|---|
+| nan7e3 (GLSL) | every 7e3 output: the NaN select before the clamp (FMNMX / .SAT give 0) | -4.2 % pixel |
+| selarm (GLSL) | predicated select chains on one condition | -0.8 % |
+| negabs (GLSL) | the Xenos `-\|x\| > 0`; tools/pgr3_round_exclude.txt for 8 shaders (0 * c folding) | -1.8 % of those |
+| SelectArms (uam) | selects of selects / guarded values (flag 33554432 off) | -1.8 % pixel, -0.5 % vertex |
+| constant selects (uam) | selects on a constant condition (flag 67108864 off) | -0.75 % pixel, -0.65 % vertex |
+| dowhile2 (GLSL) | do-while(false) exits that break from a nested if | vs_4100C208 61 -> 53 GPRs |
+| switchif (GLSL) | a no-fall-through switch as an if chain (Mesa keeps a switch's loop) | bound-fetch vertex shaders -19 to -36 % |
+| vfetchpgr3 (GLSL) | the base's vfetch constants (1361 + k) on this port's bound-fetch form | CAFD4C85 -7.7 %, D0E0CD04 -8.8 % |
+
+Tried and dropped (nothing to gain here): trimfold (uam already folds the output trim), a bool round-trip pass and
+compare reuse (folded or not cheaper), merged duplicate fetches (none), the GLSL passes on vertex shaders (no change),
+perspective-free full-screen interpolation (the shared vertex shader's w comes from its data).
+
+**The console** (the London drive, tools/pgr3_run_compare.py; the drive itself diverges once frame times differ, so the
+grid before the throttle, 170-240 s, is the comparable stretch):
+- con95 (pgo6, the player's build): grid GPU 25.9 ms, render thread 12.9 ms; the race's 1 % lows 24.4 fps.
+- con97 (the sync, 99 % predicted cache, in-run A/B of 334 / 316 / 327 / 335): grid GPU 28.7, render 18.3.
+- con98 (the sync + the round): grid GPU 24.4 ms (-4.3 against con97: world shader 5.72 -> 4.83, ps_385C40D2's pass
+  1.42 -> 0.72), but render thread 17-22 ms and 1 % lows 16.0 fps: not shipped. On identical work (window 22 of both
+  syncs and the pgo6 run: 819,035 draws) the GPU is the same and the render thread 21 ms against 14: the PGO profile
+  is from before the sync (the changed functions lose it under -fprofile-partial-training); to train again.
+- In-run A/B (con97, ~26 pairs of 4 s): batch 1 (316) GPU -3.6 ms; the texel-step items with the preshader (335) GPU
+  -3.0; the preshader (334) GPU +0.0, render thread +1.5 ms: off in app/pgr3_switch_defaults.toml; batch 2 (327:
+  ssasr_resolve_dirty_rect, ssasr_scanout_rows_handover) GPU +0.9, render +1.5. SSASR's advice (its notes): rotating
+  targets biased its readings by ±0.6 ms; one target at a time, 2 s halves, a no-op control, before these are final.
+- The predictor (the user: "do 99% predict"): every prediction kept (no score cut; ssasr-nx's 99.2 % level), from
+  con96's list and the player's: 3,007 records, 5,796 predicted, 9,646 stage variants with the A/B halves (6,958
+  shipped only); 64 run-time compiles were left in con97 and con98.
+
+The card is back to renut_pgo6_use.nro, its cache and the player's pgr3.toml; the test files are renamed beside them.
