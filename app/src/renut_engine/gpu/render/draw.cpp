@@ -10369,6 +10369,14 @@ bool SsasrPreshaderOn() {
   static const bool on = REXCVAR_GET(ssasr_gpu_preshader);
   return SsasrSunOn(on, 334);
 }
+// pgr3-nx (2026-12-03, the user: "can we give an option to change motion blur quality and turn it on and off in in game
+// settings menu"): the motion blur's taps (tools/deko3d_glsl_opt.py mbhalf, constant 1420), live (the menu's row,
+// src/pgr3_menu_rows.h). 0 High: the game's 10 (exact); 1 Low: 5 of them (0.82 ms less GPU a frame in con104's A/B);
+// 2 Off: none (the picture without the blur).
+REXCVAR_DEFINE_INT32(pgr3_motion_blur, 0, "PGR3/Graphics",
+                     "PGR3's motion blur: 0 High (the game's own, 10 samples along the motion), 1 Low (5 samples: "
+                     "about 0.8 ms less GPU time a frame), 2 Off. Applied at once (the game menu's Motion blur row)")
+    .range(0, 2);
 [[gnu::always_inline]] inline SasrtSpecWords SasrtSpecWordsOf(const SharedConstants &sc, const ShaderCacheEntry *vs_entry,
                                                               const ShaderCacheEntry *ps_entry,
                                                               const FloatConstants *vsc = nullptr,
@@ -10595,10 +10603,14 @@ bool SsasrPreshaderOn() {
   static const bool clamp_census = REXCVAR_GET(ssasr_diag_clamp_census);
   if (ps_entry && clamp_census)
     s.w[35] |= 128u;  // 1409
-  // pgr3-nx (2026-12-03, pgr3_mblur_half_taps / A/B 447): [35] bit 8, the motion blur's constant 1420 (render/pipeline.cpp).
-  if (ps_entry && ps_entry->hash == 0x8E42C2E76F489581ull &&
-      ::pgr3::draw_batch::On(::pgr3::draw_batch::kMblurHalf))
-    s.w[35] |= 0x100u;
+  // pgr3-nx (2026-12-03, pgr3_motion_blur, the game menu's Motion blur row; A/B 447: High in its off half): [35] bits
+  // 8-9, the motion blur's constant 1420 (render/pipeline.cpp; 0 High, 1 Low, 2 Off). Read at each of its draws (one a
+  // frame), so the menu's change takes at once: the pipeline of the other value is made then (the shader's default
+  // variant, High, drawn while its variant compiles).
+  if (ps_entry && ps_entry->hash == 0x8E42C2E76F489581ull && banjo::renut_gpu::g_ab_off_plain != 447) {
+    const u32 mode = u32(std::clamp(REXCVAR_GET(pgr3_motion_blur), 0, 2));
+    s.w[35] |= mode << 8;
+  }
 #endif
   return s;
 }
@@ -24672,8 +24684,10 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
     const u32 source_va = targets[flags & 7];
     if (!c.target_va && (flags & 7) < 4) {
       const HostSurface *surface = GetHostSurfaceLocked(source_va);
-      if (surface && !surface->depth && surface->width == 256 && surface->height == 256 &&
-          surface->samples == plume::RenderSampleCount::COUNT_1 && dest_slice == 0 && dest_texture_va) {
+      // con104: learned at slice 0 it took another 256x256 target (resolved into a 2D texture); slice 5 is the cube's
+      // own (its last face). The next update starts at face 0.
+      if (surface && !surface->depth && surface->width == 256 && surface->height == 256 && dest_slice == 5 &&
+          dest_texture_va) {
         c.target_va = source_va;
         c.dest_va = dest_texture_va;
         c.face = 0;

@@ -1211,15 +1211,21 @@ if(REXGLUE_PLATFORM_SWITCH)
     endif()
     # pgr3-nx: an icon of its own (tools/switch/icon/pgr3_icon.jpg, plain text made for this port: no game art).
     set(RENUT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../tools/switch/icon/pgr3_icon.jpg")
+    # pgr3-nx (2026-12-03, the user: "use this as the icon"): the box art, 256x256, when it is there (the user's file,
+    # kept out of git: .gitignore); else the plain one above.
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/switch/icon/pgr3_icon_boxart.jpg")
+        set(RENUT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../tools/switch/icon/pgr3_icon_boxart.jpg")
+    endif()
     set(RENUT_ICON_ARG)
     if(EXISTS "${RENUT_ICON}")
         set(RENUT_ICON_ARG ICON "${RENUT_ICON}")
     endif()
     # pgr3-nx (2026-11-30): author ChanseyIsTheBest (the base's), version 0.1.0 (the first test packages).
+    # pgr3-nx (2026-12-03, the user: "please make the nro 1.0.0 author ChanseyIsTheBest"): version 1.0.0.
     rexglue_switch_add_nro(renut
         NAME "${RENUT_GAME_NAME}"  # port 193: set once, above
         AUTHOR "ChanseyIsTheBest"
-        VERSION "0.1.0"
+        VERSION "1.0.0"
         ${RENUT_ICON_ARG})
 endif()
 

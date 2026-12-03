@@ -864,6 +864,9 @@ def main():
     ap.add_argument('--census-batch-off', action='store_true',
                     help='ssasr-nx (2026-12-01): with --no-census-halves, still the variant with the whole batch off (A/B '
                          '316: the off half of the measurement run)')
+    ap.add_argument('--drop', default='',
+                    help="pgr3-nx (2026-12-03): constant ids taken out of every pipeline's variants ('1350-1355,1404'): "
+                         "features the lists were recorded with that the shipped settings now leave off")
     ap.add_argument('--runtime-log', action='append', default=[],
                     help="a console's renut log: the run-time variants it names (base size and hash) are added")
     a = ap.parse_args()
@@ -979,6 +982,16 @@ def main():
                 if at + 1 < len(parts) and parts[at + 1].isdigit():
                     spec[FLAG_GS] = int(parts[at + 1])
             pipelines.append(((parts[1], parts[3]), spec))
+    # pgr3-nx (2026-12-03): --drop, the constants of features the shipped settings now leave off taken out of every
+    # pipeline (the lists were recorded with them on; the game asks for the variants without them).
+    if a.drop:
+        ids = set()
+        for part in a.drop.split(','):
+            lo, _, hi = part.partition('-')
+            ids.update(range(int(lo), int(hi or lo) + 1))
+        dropped = sum(1 for _, sp in pipelines if ids & sp.keys())
+        pipelines = [(h, {k: v for k, v in sp.items() if k not in ids}) for h, sp in pipelines]
+        print(f'deko3d_variant_cache: --drop {a.drop}: {dropped} of {len(pipelines)} pipelines had one of them')
     # banjo-nx (2026-11-22): --runtime-log alone is enough (a small cache of a level's misses, appended to the card's).
     if not pipelines and not a.generic and not a.runtime_log:
         sys.exit('deko3d_variant_cache: no pipelines (--list, --variants or --runtime-log)')

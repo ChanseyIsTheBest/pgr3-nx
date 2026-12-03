@@ -217,11 +217,11 @@ bool LatchGraphicsOptionsLocked() {
 }
 
 RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution) {
-  if ((u32(desc.SurfaceInfo) >> 16) & 3)
-    return resolution;  // multisampled: the scene's
   const u32 width = d3d::SurfaceWidth(desc.Size);
   const u32 height = d3d::SurfaceHeight(desc.Size);
-  // pgr3-nx (2026-12-03): pgr3_xbox_size_aux, the side targets at the Xbox's sizes (off by default).
+  // pgr3-nx (2026-12-03): pgr3_xbox_size_aux, the side targets at the Xbox's sizes (7 in PGR3's built-in settings).
+  // Before the multisampled test: PGR3's reflection faces are multisampled targets on the Xbox (con104: with the test
+  // first they stayed 307x307).
   static const int xbox_aux = REXCVAR_GET(pgr3_xbox_size_aux);
   if (xbox_aux) {
     const bool depth = d3d::IsDepthFormat(desc.Format);
@@ -232,6 +232,8 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
     if ((xbox_aux & 4) && !depth && width == 341 && height == 200)
       return {};
   }
+  if ((u32(desc.SurfaceInfo) >> 16) & 3)
+    return resolution;  // multisampled: the scene's
   if (IsShadowMap(desc, width, height))
     return g_latched.shadow_follows_resolution ? resolution : g_latched.shadow_scale;
   if (g_latched.full_ambient_occlusion && IsAmbientOcclusion(desc, width, height))

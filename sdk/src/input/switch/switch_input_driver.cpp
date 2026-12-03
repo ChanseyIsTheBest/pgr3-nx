@@ -105,6 +105,13 @@ REXCVAR_DEFINE_BOOL(input_joycon_sideways_stick, true, "Input",
                     "With input_joycon_sideways: a single Joy-Con's stick turned a quarter for the sideways grip (left "
                     "Joy-Con: its top points left; right Joy-Con: its top points right); false = as the Joy-Con "
                     "reports it");
+// pgr3-nx (2026-12-03, the user: "an option in the settings off by default to map the right stick to RT to control the
+// intensivity of acceleration"): the right stick pushed right is the right trigger, as far as it is pushed (the Switch's
+// ZR is digital: full or nothing), and the game no longer sees the right stick (its camera). Live (the game menu's row).
+REXCVAR_DEFINE_BOOL(input_right_stick_throttle, false, "Input",
+                    "The right stick pushed right is the right trigger (RT), as far as it is pushed: all the way is the "
+                    "whole trigger, halfway half (a 6 % dead zone at the centre); the game then gets no right stick. ZR "
+                    "still gives the whole trigger. Applied at once (the game menu's row)");
 // sasrt-nx (2026-11-03; port 52): a pad HID reports absent for a moment (a Bluetooth hiccup, a style change) reached the
 // game as a disconnect at once, and Sonic Transformed stops a race for it about once a race; shipped games wait before
 // they say so.
@@ -934,6 +941,16 @@ void SwitchInputDriver::Poll(size_t index) {
   gamepad.thumb_ly = ClampStickAxis(left.y);
   gamepad.thumb_rx = ClampStickAxis(right.x);
   gamepad.thumb_ry = ClampStickAxis(right.y);
+  // pgr3-nx (2026-12-03, input_right_stick_throttle): the right stick's push to the right as RT, from a 6 % dead zone
+  // (0) to all the way (255), linear between; with ZR held the whole trigger. The game gets the right stick centred.
+  if (REXCVAR_GET(input_right_stick_throttle)) {
+    constexpr int32_t kDead = 32767 * 6 / 100;
+    const int32_t x = std::min<int32_t>(right.x, 32767);
+    const int32_t t = x > kDead ? (x - kDead) * 255 / (32767 - kDead) : 0;
+    gamepad.right_trigger = std::max<uint8_t>(gamepad.right_trigger, uint8_t(std::clamp<int32_t>(t, 0, 255)));
+    gamepad.thumb_rx = static_cast<int16_t>(0);
+    gamepad.thumb_ry = static_cast<int16_t>(0);
+  }
   /*
    * With the debug overlay open, L+R and the right stick move it (debug_overlay.cpp,
    * on the UI thread). While L and R are held, the game sees neither those two

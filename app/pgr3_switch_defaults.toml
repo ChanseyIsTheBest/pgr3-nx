@@ -214,6 +214,17 @@ banjo_renut_game_3d_height = 600
 # here (+0.04 ms) and cost the render thread 1.5 ms a frame at PGR3's ~2,900 draws: off. The base's shader-cost batch 1
 # (306-315, GPU -3.6 ms) and the texel-step items (330-333, GPU -3.0 ms with 334) stay on.
 ssasr_gpu_preshader = false
+# pgr3-nx (2026-12-03, the user: "we will turn both of the preshader things off"): the preshader's second set too
+# (ssasr_gpu_preshader_rcp, A/B 336: the reciprocals and min / max on the CPU, constant 1408). con106's grid A/B: the
+# render thread 0.51 ms a frame more with it on (PushPreshaderLocked made each draw's constants again).
+ssasr_gpu_preshader_rcp = false
+# pgr3-nx (2026-12-03, the user: "just turn off the two costly items"): the base's fetch scale codes as constants
+# (ssasr_gpu_fetch_scale_spec, A/B 307, batch 1) and the scaled textures' texel step size made on the CPU
+# (ssasr_gpu_texel_step_size, A/B 332, the Sunshine Tour items): con106's grid A/B, the render thread 0.31 and 0.24 ms
+# a frame more with each on, and no GPU saving in con107's race. The rest of both batches stays on (308-311 carry
+# this port's vfetchpgr3 pass).
+ssasr_gpu_fetch_scale_spec = false
+ssasr_gpu_texel_step_size = false
 # pgr3-nx (2026-12-03, the shader round's items 44-46; the user: "I want it on by default"): the shadow map (512), the
 # reflection cube's faces (256) and the bloom's first target (341x200) at the Xbox 360's own sizes instead of the 3D's
 # x1.2 (render/graphics_options.cpp SurfaceRenderScale). Not pixel-identical: those three as sharp as on the 360.

@@ -1052,3 +1052,35 @@ repeats, 31-43, are the first 25 again in other words and share their rows):
 | 48 | motion blur 5 taps of 10 | `pgr3_mblur_half_taps` (A/B 447; constant 1420, pass mbhalf: 1651 -> 1006 instructions, 12 -> 7 fetches), off; NOT pixel-identical |
 | 49 | motion blur at half resolution | not done (48 instead) |
 | 50 | each A/B half's GPU passes | in from the base ("GPU profile by A/B half") |
+
+**Retrained and measured (2026-12-03 evening).** The five cities trained again on the round's instrumented NRO (con99-103:
+Tokyo, Las Vegas, New York, London, the Nurburgring; streams 11-15 merged into `pgo-inplace/`), the release built clean
+from it. London grid (170-240 s), render thread / GPU ms a frame: pgo6 12.87 / 25.93, con98 (stale profile) 17.13 /
+24.42, con104 (fresh profile) 14.45 / 22.97. Per draw over the race: pgo6 5.58 us, con98 7.90, con104 6.79.
+
+**The in-run A/B as pairs** (tools/pgr3_ab_pairs.py: each target's 2 s pairs over a span, no-op controls 1 and 509):
+con106 on Tokyo's start grid (17 pairs each, controls within 0.07 ms render / 0.04 ms GPU) and con107 on the London
+race. Off - on: the half-rate cube (446) render +1.24 ms, GPU +1.72; motion blur Off against High (447) GPU +1.19; the
+base's batch 2 (327, 317, 318) and compute scan-out (337) nothing; the preshader's second set (336) render -0.51 on the
+grid and -1.10 in the race (on costs), off with the preshader (the user: "turn both of the preshader things off"); the
+scale codes (307) -0.31 and the texel step size (332) -0.24 on the grid, nothing in the race: off (the user: "just
+turn off the two costly items"; the rest of batch 1 stays, 308-311 carrying vfetchpgr3). con98's race had credited
+batch 1 and the Sunshine items with ~3 ms of GPU each; with two controls in the run nothing of it showed.
+tools/deko3d_variant_cache.py --drop takes the constants of features now off out of the recorded pipelines.
+
+**Settings added:** the game menu's Motion blur (High / Low / Off; `pgr3_motion_blur`, constant 1420 0-2; Low -0.82 ms,
+Off -1.19 ms) and Right stick throttle (`input_right_stick_throttle`, off: the right stick pushed right as RT, from a
+6 % dead zone to the whole trigger; the camera's stick then centred), src/pgr3_menu_rows.h (12 languages). The Xbox
+sizes are on (the reflection faces needed the test before the multisampled one: PGR3's are multisampled on the 360).
+NRO 1.0.0, ChanseyIsTheBest, the box-art icon (the user's file, kept out of git).
+
+**The time trial crash (19:22, the player's test):** the uam thread's memcpy of a 49.8 KB variant's text overran a
+buffer (rex_crash.log's last record: data abort writing at a page boundary, x25 = 49852, the copied bytes the variant's
+#define lines; Atmosphere's report 2345-0102 from the handler). The time trial asked for 21 run-time variants of
+484F06FA / D61DCF2A / 529F1AF6 in nine seconds; all 21 compile cleanly on the PC, under ASan and UBSan too. Not found
+yet; the predicted cache now has them (--runtime-log of that session's log), so the time trial compiles none.
+
+**DLC:** the user's three packs (Pack 1: 12 cars, Pack 2: the three Cadillacs, Pack 3: 12 cars; title 4D5307D1,
+content type 2) go in the card's `dlc` folder, read in place (renut_engine/dlc_install.cpp). They hold no shaders (nor
+do the base game's car files: every shader is in the executables); their pipelines are to be recorded on a run with
+the cars. The extracted files are in D:\projectgothamracing3\dlc_packs, outside the repo.

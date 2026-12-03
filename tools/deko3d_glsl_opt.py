@@ -4653,19 +4653,21 @@ _MB_SHADERS = {'8E42C2E76F489581'}
 
 
 def pass_mbhalf(text, name=None):
-    """pgr3-nx (2026-12-03, the shader round's item 48; NOT exact, off unless constant 1420 is 1): PGR3's motion blur
-    (ps_8E42C2E76F489581, one full-screen draw, 2.6 ms of the London race's GPU frame) takes 10 taps along the pixel's
-    motion, 1 to 5 steps of each of its two scales (taps z1 w1 z2 w2 z3 w3 z4 w4 z5 w5, each Xenos-predicated `if (true)`)
-    and averages those whose alpha marks them (weight floor(alpha)). With constant 1420 the five taps w1 z2 w3 z4 w5 are
-    not fetched and weigh 0 (their predicate false, the value vec4(0)): z1 w2 z3 w4 z5, both scales, every step once.
-    1420 = 0 (the default): `if (!false)`, the shader as before."""
-    if not name or name.upper() not in _MB_SHADERS or 'g_pgr3MbHalf' in text:
+    """pgr3-nx (2026-12-03, the shader round's item 48 and the game menu's Motion blur row; NOT exact unless constant
+    1420 is 0): PGR3's motion blur (ps_8E42C2E76F489581, one full-screen draw, 2.6 ms of the London race's GPU frame)
+    takes 10 taps along the pixel's motion, 1 to 5 steps of each of its two scales (taps z1 w1 z2 w2 z3 w3 z4 w4 z5 w5,
+    each Xenos-predicated `if (true)`), and averages them with the pixel itself, each weighted by its alpha's mark
+    (floor(alpha)). Constant 1420 (pgr3_motion_blur): 0 High, the shader as before (every predicate true); 1 Low, the
+    five taps w1 z2 w3 z4 w5 not fetched and weighing 0 (their predicate false, the value vec4(0)): z1 w2 z3 w4 z5, both
+    scales, every step once; 2 Off, no tap: the pixel alone (its own colour, the average of one)."""
+    if not name or name.upper() not in _MB_SHADERS or 'g_pgr3MbMode' in text:
         return text
     taps = [m.start() for m in _MB_TAP.finditer(text)]
     if len(taps) != 10:
         return text
+    low_drops = (1, 2, 5, 6, 9)
     out = text
-    for k in (9, 6, 5, 2, 1):  # from the end: the earlier offsets stay
+    for k in range(9, -1, -1):  # from the end: the earlier offsets stay
         at = taps[k]
         e = _MB_ELSE.search(out, at)
         nxt = taps[k + 1] if k + 1 < len(taps) else len(out)
@@ -4675,9 +4677,10 @@ def pass_mbhalf(text, name=None):
         head = '\n        if (true)'
         if out[at:at + len(head)] != head:
             return text
-        out = out[:at] + '\n        if (!g_pgr3MbHalf)' + out[at + len(head):]
+        cond = 'g_pgr3MbMode == 0u' if k in low_drops else 'g_pgr3MbMode != 2u'
+        out = out[:at] + '\n        if (' + cond + ')' + out[at + len(head):]
     decl = ('#ifndef SPIRV_CROSS_CONSTANT_ID_1420\n#define SPIRV_CROSS_CONSTANT_ID_1420 0u\n#endif\n'
-            'const bool g_pgr3MbHalf = SPIRV_CROSS_CONSTANT_ID_1420 != 0u;\n\n')
+            'const uint g_pgr3MbMode = SPIRV_CROSS_CONSTANT_ID_1420;\n\n')
     at = out.find('\nvoid main()')
     if at < 0:
         return text
