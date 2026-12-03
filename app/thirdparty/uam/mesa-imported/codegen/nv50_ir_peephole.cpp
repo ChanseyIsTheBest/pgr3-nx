@@ -5990,6 +5990,152 @@ banjoPressureDump(Function *fn)
       BANJO_LDG_AFTER(n)                        \
    }
 
+// pgr3-nx (2026-12-03, the user: "25 shader optimisations go"): select arms. The translator's predicated Xenos
+// instructions are selects on one condition in a row (`a1 = c ? f(a0) : a0; a2 = c ? g(a1) : a1`, the world shader's
+// specular: a dozen selects a pixel). A select S on (c, cc) whose operand is another select on the same (c, cc) takes
+// that select's operand of the same side; and a value read only where (c, cc) holds (its every use is the true operand
+// of such a select, or an instruction itself read only there), or only where it does not, takes the matching operand of
+// any select on (c, cc) it reads. Each pixel's written values are the same: a value changes only in pixels that never
+// read it. Only arithmetic (no texture, derivative, interpolation, memory or flow instruction: a fetch's coordinates in
+// one pixel decide its neighbours' level of detail), no predicated instruction, no operand with a modifier on the select's
+// side. On by default; banjo flag 33554432 turns it off. Exact (tools/pgr3_shader_equiv.py, every console variant).
+namespace {
+bool selArmOp(operation op)
+{
+   switch (op) {
+   case OP_ADD: case OP_SUB: case OP_MUL: case OP_MAD: case OP_FMA: case OP_MIN: case OP_MAX: case OP_ABS:
+   case OP_NEG: case OP_SAT: case OP_NOT: case OP_AND: case OP_OR: case OP_XOR: case OP_SHL: case OP_SHR:
+   case OP_RCP: case OP_RSQ: case OP_LG2: case OP_EX2: case OP_PREEX2: case OP_PRESIN: case OP_SIN: case OP_COS:
+   case OP_SQRT: case OP_FLOOR: case OP_CEIL: case OP_TRUNC: case OP_CVT: case OP_SET: case OP_SLCT: case OP_MOV:
+   case OP_EXTBF: case OP_INSBF: case OP_PERMT: case OP_POPCNT:
+      return true;
+   default:
+      return false;
+   }
+}
+
+bool selArmKeyed(const Instruction *i)
+{
+   return i && i->op == OP_SLCT && i->asCmp() && i->predSrc < 0 && i->srcExists(2) && !i->src(2).mod;
+}
+
+bool selArmSameKey(const Instruction *a, const Instruction *b)
+{
+   return selArmKeyed(a) && selArmKeyed(b) && a->getSrc(2) == b->getSrc(2) &&
+          a->asCmp()->setCond == b->asCmp()->setCond && a->sType == b->sType && a->dType == b->dType;
+}
+
+int selArmSrcIndex(const Instruction *j, const ValueRef *ref)
+{
+   for (int s = 0; j->srcExists(s); ++s)
+      if (&j->src(s) == ref)
+         return s;
+   return -1;
+}
+}  // namespace
+
+class SelectArms : public Pass
+{
+private:
+   virtual bool visit(Function *);
+public:
+   unsigned folded = 0;
+};
+
+bool
+SelectArms::visit(Function *fn)
+{
+   std::vector<Instruction *> all;
+   for (ArrayList::Iterator bi = fn->allBBlocks.iterator(); !bi.end(); bi.next()) {
+      BasicBlock *bb = BasicBlock::get(reinterpret_cast<Graph::Node *>(bi.get()));
+      // Not in a function with a loop: the checks (tools/nvir_equiv.py) run none, so none is changed.
+      for (Graph::EdgeIterator ei = bb->cfg.outgoing(); !ei.end(); ei.next())
+         if (ei.getType() == Graph::Edge::BACK)
+            return true;
+      for (Instruction *i = bb->getEntry(); i; i = i->next)
+         all.push_back(i);
+   }
+   // guard[I]: (the select whose key I is read under, the side: 0 true, 1 false)
+   std::unordered_map<Instruction *, std::pair<Instruction *, int> > guard;
+   bool changed = true;
+   for (int round = 0; changed && round < 64; ++round) {
+      changed = false;
+      for (Instruction *i : all) {
+         if (guard.count(i) || !selArmOp(i->op) || i->predSrc >= 0 || i->fixed || !i->defExists(0) ||
+             i->defExists(1) || i->getDef(0)->reg.file != FILE_GPR || i->getDef(0)->uses.empty())
+            continue;
+         Instruction *key = NULL;
+         int side = -1;
+         bool ok = true;
+         for (ValueRef *ref : i->getDef(0)->uses) {
+            Instruction *j = ref->getInsn();
+            Instruction *k = NULL;
+            int sd = -1;
+            if (!j) {
+               ok = false;
+            } else if (selArmKeyed(j)) {
+               const int s = selArmSrcIndex(j, ref);
+               if (s == 0 || s == 1) {
+                  k = j;
+                  sd = s;
+               } else {
+                  ok = false;
+               }
+            } else {
+               auto g = guard.find(j);
+               if (g != guard.end()) {
+                  k = g->second.first;
+                  sd = g->second.second;
+               } else {
+                  ok = false;
+               }
+            }
+            if (!ok)
+               break;
+            if (!key) {
+               key = k;
+               side = sd;
+            } else if (!selArmSameKey(key, k) || side != sd) {
+               ok = false;
+               break;
+            }
+         }
+         if (ok && key) {
+            guard[i] = std::make_pair(key, side);
+            changed = true;
+         }
+      }
+   }
+   for (Instruction *i : all) {
+      if (!selArmOp(i->op) || i->predSrc >= 0)
+         continue;
+      auto g = guard.find(i);
+      for (int s = 0; i->srcExists(s); ++s) {
+         Instruction *key = NULL;
+         int side = -1;
+         if (selArmKeyed(i) && (s == 0 || s == 1)) {  // a select's own sides: its key
+            key = i;
+            side = s;
+         } else if (g != guard.end()) {  // anything else read only on one side of a key
+            key = g->second.first;
+            side = g->second.second;
+         }
+         if (!key)
+            continue;
+         Value *v = i->getSrc(s);
+         Instruction *d = v ? v->getUniqueInsn() : NULL;
+         if (!d || d == i || !selArmSameKey(key, d) || d->src(side).mod)
+            continue;
+         Value *arm = d->getSrc(side);
+         if (!arm || arm == v)
+            continue;
+         i->setSrc(s, arm);
+         ++folded;
+      }
+   }
+   return true;
+}
+
 bool
 Program::optimizeSSA(int level)
 {
@@ -6053,6 +6199,14 @@ Program::optimizeSSA(int level)
       static const bool dump = getenv("UAM_PRESSURE_DUMP") != nullptr;  // once (the PC tool)
       if (dump)
          fprintf(stderr, "REMAT %u\n", remat.cloned);
+   }
+   if (level >= 2 && !(banjoFlags & 33554432)) {  // pgr3-nx (2026-12-03): select arms (on unless the flag is set)
+      SelectArms arms;
+      for (ArrayList::Iterator fi = allFuncs.iterator(); !fi.end(); fi.next())
+         arms.run(reinterpret_cast<Function *>(fi.get()));
+      static const bool stats = getenv("UAM_SELARMS_STATS") != nullptr;  // the PC tool
+      if (stats)
+         fprintf(stderr, "SELARMS %u\n", arms.folded);
    }
    RUN_PASS(0, DeadCodeElim, buryAll);
    static const bool verify = getenv("UAM_VERIFY") != nullptr;  // port 163 (fnxf_xiii): the PC tool's checks

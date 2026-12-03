@@ -733,6 +733,19 @@ void Instruction::print() const
                                           getIndirect(s, 1));
       else
          pos += getSrc(s)->print(&buf[pos], BUFSZ - pos, sType);
+      // pgr3-nx (2026-12-03, tools/nvir_equiv.py): with UAM_IR_PHI_PREDS set, each phi source is followed by the block of
+      // the incoming edge it belongs to (source j: the j-th edge of the block's incident list, as the SSA construction and
+      // the register allocator pair them). Printing only; the code is the same with or without it.
+      if (op == OP_PHI && bb) {
+         static const bool phi_preds = getenv("UAM_IR_PHI_PREDS") != NULL;
+         if (phi_preds) {
+            Graph::EdgeIterator ei = bb->cfg.incident();
+            for (int k = 0; k < s && !ei.end(); ++k)
+               ei.next();
+            if (!ei.end())
+               PRINT("<BB:%i>", BasicBlock::get(ei.getNode())->getId());
+         }
+      }
    }
    if (exit)
       PRINT("%s exit", colour[TXT_INSN]);

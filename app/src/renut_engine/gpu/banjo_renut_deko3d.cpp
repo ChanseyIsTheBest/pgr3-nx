@@ -1155,7 +1155,11 @@ void InstallShaderCache() {
           if (written) {
             c.dirty.store(true, std::memory_order_release);
             if (!c.sync_started.exchange(true, std::memory_order_acq_rel))
-              std::thread(DkshCacheSyncMain, &c).detach();
+              // pgr3-nx (2026-12-03, con94: the game closed at its first stored compile): not detached. This libnx
+              // has no pthread_detach, so std::thread::detach threw std::system_error ("Function not implemented")
+              // and std::terminate ended the game. The thread runs for the process's life (as StartLongLivedThread's
+              // fallback in banjo_renut_tuning.cpp: its std::thread is never joined nor destroyed).
+              new std::thread(DkshCacheSyncMain, &c);
           }
           return;
         }

@@ -4630,6 +4630,189 @@ def pass_clampcensus(text):
     return insert_globals(text, CLAMPC_DECL)
 
 
+# =====================================================================================================================
+# pgr3-nx (2026-12-03, the user: "25 shader optimisations go"): the shader round. Every pass is exact on the console:
+# tools/pgr3_shader_equiv.py runs uam's final code of each console variant (deko3d_variants.txt) before and after on
+# random inputs (NaN, infinities, -0 and denormals among them) through tools/nvir_equiv.py and compares every written
+# bit. PGR3_GLSL_OFF=name,... (the shader build's environment) leaves any of them out of the default.
+
+def pass_nan7e3(text):
+    """dk_clamp7e3 (constant 990: a target the game made 7e3) first turned NaN components to 0 (a compare and a select
+    each: 8 instructions in every 3D pixel shader of the scene), then clamped. On Maxwell the clamp alone gives the same
+    bits: FMNMX returns the operand that is not NaN (max(NaN, 0) = 0, then min(0, 31.875) = 0) and the alpha's
+    saturate (.SAT) flushes NaN to +0. Exact (checked on every console variant)."""
+    old = '    c = mix(c, vec4(0.0), isnan(c));\n'
+    if 'vec4 dk_clamp7e3(vec4 c)' not in text or old not in text:
+        return text
+    return text.replace(old, '    // pgr3 nan7e3: NaN -> 0 by the clamp itself (FMNMX / .SAT)\n', 1)
+
+
+_SA_TYPES = r'(?:float|vec[234]|int|ivec[234]|uint|uvec[234]|bool|bvec[234])'
+_SA_DEF = re.compile(r'^(\s*)(' + _SA_TYPES + r') (_\d+) = (.*);$')
+_SA_ATOM = re.compile(r'(?:(_\d+)(?:\.[xyzw]{1,4})?|-?\d+\.\d+(?:e[-+]?\d+)?|-?\d+u?|true|false|'
+                      r'(?:vec[234]|uvec[234]|ivec[234])\((?:-?\d+\.\d+(?:e[-+]?\d+)?|-?\d+u?)(?:, (?:-?\d+\.\d+(?:e[-+]?\d+)?|-?\d+u?))*\))')
+
+
+def pass_selarm(text):
+    """The translator's predicated Xenos instructions are selects on the predicate, each keeping the register's old value
+    where it does not hold: the world shader's specular is ten of them in a row on one condition (`a1 = sel(c, f(a0),
+    a0); a2 = sel(c, g(a1), a1)`: 20 selects a pixel). Where a value V = sel(c, A, B) (A and B plain variables or
+    constants, every name in them assigned once) is read inside the true arm of another select on the same condition,
+    it is A there, and inside the false arm B: `a2 = sel(c, g(a1), a0)`. guardsel (after it) then sees a1 read only
+    where c holds and drops its select: one select is left at the chain's end. Exact: each pixel reads the value it
+    read before."""
+    span = main_span(text)
+    if not span:
+        return text
+    a, b = span
+    body = text[a:b]
+    if re.search(r'\b(for|while)\b', body):
+        return text
+    lines = body.split('\n')
+    booleans = set(re.findall(r'\b(?:bool|bvec[234]) (_\d+)\b', text))
+    writes = {}
+    for i, ln in enumerate(lines):
+        for m in re.finditer(r'(?<![\w.])(_\d+)(?:\.[xyzw]+)?\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)', ln):
+            writes.setdefault(m.group(1), []).append(i)
+    depth_of = []
+    d = 0
+    for ln in lines:
+        s = ln.strip()
+        if s == '}':
+            d -= 1
+        depth_of.append(d)
+        if s == '{':
+            d += 1
+    top = {}
+    for i, ln in enumerate(lines):
+        m = _SA_DEF.match(ln)
+        if m and depth_of[i] == 0:
+            top[m.group(3)] = i
+    alias = {}
+    for v, idx in writes.items():
+        if len(idx) == 1:
+            m = (re.match(r'^\s*bvec[234] ' + v + r' = bvec[234]\((_\d+)\);$', lines[idx[0]]) or
+                 re.match(r'^\s*bool ' + v + r' = (_\d+)(?: && \1)?;$', lines[idx[0]]))
+            if m:
+                alias[v] = m.group(1)
+
+    def norm(c):
+        c = _unparen(c)
+        while c in alias:
+            c = alias[c]
+        return c
+
+    def once(v):
+        return len(writes.get(v, [])) == 1
+
+    def atom_ok(e, line_i):
+        e = _unparen(e)
+        if not _SA_ATOM.fullmatch(e):
+            return None
+        for n in re.findall(r'(?<![\w.])(_\d+)', e):
+            if not once(n) or n not in top or top[n] >= line_i:
+                return None
+        return e
+
+    count = 0
+    changed = True
+    while changed:
+        changed = False
+        defs = {}
+        for i, ln in enumerate(lines):
+            m = _SA_DEF.match(ln)
+            if not m or not once(m.group(3)) or depth_of[i] != 0:
+                continue
+            expr = _unparen(m.group(4))
+            sels = _gs_selects(expr, booleans)
+            if len(sels) < 1:
+                continue
+            cond, ts, fs, (cs, ce) = sels[0]
+            if cs != 0 or ce != len(expr):
+                continue
+            c = norm(cond)
+            if not re.fullmatch(r'_\d+', c) or not once(c):
+                continue
+            ta, fa = atom_ok(expr[ts[0]:ts[1]], i), atom_ok(expr[fs[0]:fs[1]], i)
+            if ta is None and fa is None:
+                continue
+            defs[m.group(3)] = (c, ta, fa, i)
+        if not defs:
+            break
+        for i in range(len(lines)):
+            ln = lines[i]
+            guard = 0
+            while guard < 64:
+                guard += 1
+                done = False
+                for cond, ts, fs, (cs, ce) in sorted(_gs_selects(ln, booleans), key=lambda s: -s[3][0]):
+                    c = norm(cond)
+                    for (s0, s1), arm in ((ts, 1), (fs, 2)):
+                        seg = ln[s0:s1]
+                        for v, (vc, ta, fa, di) in defs.items():
+                            if vc != c or di >= i:
+                                continue
+                            rep = ta if arm == 1 else fa
+                            if rep is None:
+                                continue
+                            new = re.sub(r'(?<![\w.])' + v + r'(?![\w])', '(' + rep + ')', seg)
+                            if new != seg:
+                                ln = ln[:s0] + new + ln[s1:]
+                                count += 1
+                                done = True
+                                break
+                        if done:
+                            break
+                    if done:
+                        break
+                if not done:
+                    break
+            if ln != lines[i]:
+                lines[i] = ln
+                changed = True
+    if not count:
+        return text
+    return text[:a] + '\n'.join(lines) + text[b:]
+
+
+def pass_negabs(text):
+    """The Xenos' way to make a 0 or a never-true predicate, `setp_gt -|r|, 0` (`float((-abs(x)) > 0.0)` and
+    `(-_n) > 0.0` with `_n = abs(x)`): -|x| is never above 0 (-0 is not, a NaN compares false), so the compare is
+    false at every pixel, and what it feeds folds (the world shader's `float(c30.x > 0.5) * that == 0.0` region test,
+    three instructions and a branch, and the selects on it). Exact."""
+    span = main_span(text)
+    if not span:
+        return text
+    a, b = span
+    body = text[a:b]
+    absvars = set()
+    for m in re.finditer(r'\bfloat (_\d+) = abs\(', body):
+        v = m.group(1)
+        if len(re.findall(r'(?<![\w.])' + v + r'(?:\.[xyzw]+)?\s*(?:[-+*/]?=)(?!=)', body)) == 1:
+            absvars.add(v)
+    n = [0]
+
+    def rep(m):
+        n[0] += 1
+        return 'false'
+    def rep0(m):
+        n[0] += 1
+        return '0.0'
+    # float(...) of it is a literal 0.0 (not float(false): pass preshader would give that a register of its own)
+    body = re.sub(r'\bfloat\(\(-abs\((?:[^()]|\([^()]*\))*\)\) > 0\.0\)', rep0, body)
+    body = re.sub(r'\(-abs\((?:[^()]|\([^()]*\))*\)\) > 0\.0', rep, body)
+    if absvars:
+        alt = '|'.join(sorted(absvars))
+        body = re.sub(r'\bfloat\(\(-(' + alt + r')\) > 0\.0\)', rep0, body)
+        body = re.sub(r'\(-(' + alt + r')\) > 0\.0', rep, body)
+    if not n[0]:
+        return text
+    return text[:a] + body + text[b:]
+
+
+PGR3_ROUND = ['nan7e3', 'selarm', 'negabs']
+
+
 PASSES = [
     ('scalecodes', pass_scalecodes),
     ('scale1', pass_scale1),
@@ -4641,6 +4824,7 @@ PASSES = [
     ('vszero', pass_vszero),
     ('vsout', pass_vsout),
     ('pszero', pass_pszero),
+    ('negabs', pass_negabs),  # pgr3-nx (2026-12-03): the shader round, before pred
     ('pred', pass_pred),
     ('predmul', pass_predmul),
     ('sext', pass_sext),
@@ -4652,6 +4836,7 @@ PASSES = [
     ('dowhile', pass_dowhile),
     ('selsame', pass_selsame),
     ('deadcomp', pass_deadcomp),
+    ('selarm', pass_selarm),  # pgr3-nx (2026-12-03): the shader round, before guardsel
     ('guardsel', pass_guardsel),
     ('lightbranch', pass_lightbranch),
     ('nullps', pass_nullps),
@@ -4693,11 +4878,16 @@ PASSES = [
     ('clampcensus', pass_clampcensus),  # ssasr-nx (2026-12-01): constant 1409, a test (off); before fltneg
     ('fltneg', pass_fltneg),  # ssasr-nx (2026-12-01): constant 1403 (A/B 331), both stages
     ('clamp7e3', pass_clamp7e3),  # dishonored-nx (2026-10-31; port 106): constant 990, the last pixel pass
+    ('nan7e3', pass_nan7e3),  # pgr3-nx (2026-12-03): the shader round, after clamp7e3
     ('dmc_pwl_fast', pass_dmc_pwl_fast),  # dmc_devil-nx: DMC_GLSL_PWL_FAST=1 only (NOT exact), no constant
     ('invariant', pass_invariant),  # dishonored-nx (2026-10-30; port 100): vertex shaders, no constant
 ]
 # banjo-nx (2026-10-21): scaled targets (648p / 900p): scale1 and fragscale (1x only) are not in the default.
 DEFAULT = ','.join(name for name, _ in PASSES if name not in ('scale1', 'fragscale'))
+# pgr3-nx (2026-12-03): PGR3_GLSL_OFF=name,... leaves passes of the shader round (or any other) out of the default.
+_PGR3_OFF = set(p for p in os.environ.get('PGR3_GLSL_OFF', '').split(',') if p)
+if _PGR3_OFF:
+    DEFAULT = ','.join(n for n in DEFAULT.split(',') if n not in _PGR3_OFF)
 
 
 # The passes for one stage only.
@@ -4710,6 +4900,9 @@ STAGE_OF['clamp7e3'] = 'frag'  # dishonored-nx (port 106)
 STAGE_OF['twinsel'] = 'frag'  # banjo-nx (2026-11-23)
 STAGE_OF['rcpzero'] = 'frag'  # S4ep2-XBLA-nx
 STAGE_OF['dmc_pwl_fast'] = 'frag'  # dmc_devil-nx
+STAGE_OF['nan7e3'] = 'frag'  # pgr3-nx (2026-12-03)
+STAGE_OF['selarm'] = 'frag'  # pgr3-nx (2026-12-03): pixel shaders only (tools/nvir_equiv.py runs no loops)
+STAGE_OF['negabs'] = 'frag'  # pgr3-nx (2026-12-03)
 STAGE_OF['scalespec'] = 'frag'  # ssasr-nx (2026-11-30): the words are the pixel shader's fetches'
 STAGE_OF['vfetch'] = 'vert'  # ssasr-nx (2026-11-30): bound fetches are the vertex shader's
 STAGE_OF['sizert'] = 'frag'  # ssasr-nx (2026-11-30): constant 1360 is set for the pixel shader
@@ -4721,14 +4914,34 @@ STAGE_OF['clampcensus'] = 'frag'  # ssasr-nx (2026-12-01)
 STAGE_OF['preshader'] = 'frag'  # ssasr-nx (2026-12-01): the pixel constant buffer's 257-264
 
 
+_ROUND_EXCLUDE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pgr3_round_exclude.txt')
+_ROUND_EXCLUDE = None
+
+
+def _round_exclusions():
+    """pgr3-nx (2026-12-03): tools/pgr3_round_exclude.txt, `pass HASH` a line: a pass of the shader round left out for
+    that shader, where tools/pgr3_shader_equiv.py found a console variant whose bits it changed (pass negabs: the
+    compiler folds 0 * c to 0, which is not 0 * c for a negative, infinite or NaN constant)."""
+    global _ROUND_EXCLUDE
+    if _ROUND_EXCLUDE is None:
+        _ROUND_EXCLUDE = {}
+        if os.path.isfile(_ROUND_EXCLUDE_PATH):
+            for line in open(_ROUND_EXCLUDE_PATH, encoding='utf-8'):
+                parts = line.split('#')[0].split()
+                if len(parts) == 2:
+                    _ROUND_EXCLUDE.setdefault(parts[1].upper(), set()).add(parts[0])
+    return _ROUND_EXCLUDE
+
+
 def optimise(text, passes=DEFAULT, stage=None, name=None):
     """stage: 'vert' or 'frag' (from the text when not given: a vertex shader writes gl_Position). name: the shader's
     hash (the gpr32 pass's list)."""
     names = [p for p in passes.split(',') if p] if isinstance(passes, str) else list(passes)
     if stage is None:
         stage = 'vert' if re.search(r'\bgl_Position\b', text) else 'frag'
+    skip = _round_exclusions().get(name.upper(), ()) if name else ()
     for pname, fn in PASSES:
-        if pname in names and STAGE_OF.get(pname, stage) == stage:
+        if pname in names and STAGE_OF.get(pname, stage) == stage and pname not in skip:
             text = fn(text, name) if fn in (pass_gpr32, pass_lightbranch, pass_nullps, pass_skinonce, pass_nofxaa,
                                             pass_noearly, pass_twinsel) else fn(text)
     return text
