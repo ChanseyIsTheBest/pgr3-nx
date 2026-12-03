@@ -316,6 +316,25 @@ REXCVAR_DEFINE_INT32(banjo_renut_portrait_fur_shells_percent, 100, "Banjo/Enhanc
 REXCVAR_DEFINE_INT32(msaa_level, 1, "Katamari/Graphics",
                      "Samples per pixel of the game's MSAA targets: 1 (off, the base's default: SMAA smooths the edges "
                      "instead), 2 or 4 (the game's own). Fewer: rougher edges, less GPU work");
+// pgr3-nx (2026-12-03, the user: "docked default to be 720p 4x MSAA + SMAA handheld can stay how it is currently. I guess
+// you will have to make split MSAA and SMAA settings for docked and handheld"): each mode its own MSAA and SMAA, taken
+// from the console's mode at each read (render/surfaces.cpp ConsoleDocked; a dock or an undock remakes the MSAA targets
+// at the next frame's latch, as a menu change does). msaa_level / banjo_renut_smaa stay for a config that sets only
+// them (another port's toml): then they are both modes' (SplitKeys below).
+namespace renut::gpu {
+bool ConsoleDocked();  // render/surfaces.cpp (pgr3-nx: the per-mode MSAA and SMAA)
+}  // namespace renut::gpu
+REXCVAR_DEFINE_INT32(msaa_level_handheld, 1, "Katamari/Graphics",
+                     "Handheld mode: samples per pixel of the game's MSAA targets, 1 (off), 2 or 4 (the game's own). "
+                     "Applied at once (the game menu's row)");
+REXCVAR_DEFINE_INT32(msaa_level_docked, 1, "Katamari/Graphics",
+                     "TV mode (docked): samples per pixel of the game's MSAA targets, 1 (off), 2 or 4 (the game's own). "
+                     "Applied at once (the game menu's row)");
+REXCVAR_DEFINE_BOOL(banjo_renut_smaa_handheld, true, "Banjo/Enhancements",
+                    "Handheld mode: SMAA 1x on the game's 3D image (banjo_renut_smaa's, for this mode). Applied at once");
+REXCVAR_DEFINE_BOOL(banjo_renut_smaa_docked, true, "Banjo/Enhancements",
+                    "TV mode (docked): SMAA 1x on the game's 3D image (banjo_renut_smaa's, for this mode). Applied at "
+                    "once");
 REXCVAR_DEFINE_INT32(banjo_renut_portrait_msaa_samples, 0, "Banjo/Enhancements",
                      "NOT exact, the user's call (2026-10-21): the samples of the colour and depth targets of 128 x 128 "
                      "or less that the game makes with MSAA (the dialogue portrait's 96 x 96 box, 4x). 0 as the game; 2: "
@@ -1994,8 +2013,19 @@ bool ProgressiveSubmitOn() {  // port 164
   static const bool on = REXCVAR_GET(banjo_deko3d_progressive_submit);
   return on;
 }
+// pgr3-nx (2026-12-03): whether the per-mode keys rule (true) or the single one, for a config that set only the single
+// key (and neither per-mode one). Decided once: the menu changes the per-mode keys' values, not where they came from.
+static bool SplitKeys(const char *handheld, const char *docked, const char *single) {
+  using rex::cvar::Source;
+  return rex::cvar::GetFlagSource(single) == Source::kDefault || rex::cvar::GetFlagSource(handheld) != Source::kDefault ||
+         rex::cvar::GetFlagSource(docked) != Source::kDefault;
+}
 bool SmaaOn() {
-  return REXCVAR_GET(banjo_renut_smaa) && g_ab_off.load(std::memory_order_relaxed) != 19;
+  static const bool split = SplitKeys("banjo_renut_smaa_handheld", "banjo_renut_smaa_docked", "banjo_renut_smaa");
+  const bool on = !split                          ? REXCVAR_GET(banjo_renut_smaa)
+                  : ::renut::gpu::ConsoleDocked() ? REXCVAR_GET(banjo_renut_smaa_docked)
+                                                  : REXCVAR_GET(banjo_renut_smaa_handheld);
+  return on && g_ab_off.load(std::memory_order_relaxed) != 19;
 }
 int SmaaQuality() { return REXCVAR_GET(banjo_renut_smaa_quality); }
 double SmaaThreshold() { return REXCVAR_GET(banjo_renut_smaa_threshold); }
@@ -2022,7 +2052,10 @@ uint32_t FurShellPercent() { return uint32_t(REXCVAR_GET(banjo_renut_fur_shells_
 uint32_t PortraitFurShellPercent() { return uint32_t(REXCVAR_GET(banjo_renut_portrait_fur_shells_percent)); }
 uint32_t PortraitMsaaSamples() { return uint32_t(REXCVAR_GET(banjo_renut_portrait_msaa_samples)); }
 uint32_t MsaaLevel() {
-  const int32_t level = REXCVAR_GET(msaa_level);
+  static const bool split = SplitKeys("msaa_level_handheld", "msaa_level_docked", "msaa_level");
+  const int32_t level = !split                          ? REXCVAR_GET(msaa_level)
+                        : ::renut::gpu::ConsoleDocked() ? REXCVAR_GET(msaa_level_docked)
+                                                        : REXCVAR_GET(msaa_level_handheld);
   return level >= 4 ? 4u : level >= 2 ? 2u : 1u;
 }
 void CountFurShell(bool drawn) { Bump(g_fur_shells[drawn ? 0 : 1], 1); }

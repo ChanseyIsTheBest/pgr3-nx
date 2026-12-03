@@ -1,8 +1,12 @@
 # Project Gotham Racing 3 for the Switch: your options. Every other setting is built into the NRO
 # (app/pgr3_switch_defaults.toml). Delete this file and the game writes it again at the next start.
 
-# Samples per pixel of edge smoothing (MSAA): 1 (off, the default), 2 or 4. More gives smoother edges and more GPU work.
-msaa_level = 1
+# Edge smoothing, for each mode. MSAA: samples per pixel, 1 (off), 2 or 4: smoother edges, more GPU work. SMAA: true
+# or false. Handheld: no MSAA, SMAA. TV (docked, 720 lines): 4x MSAA and SMAA. The game menu has a row for each.
+msaa_level_handheld = 1
+msaa_level_docked = 4
+banjo_renut_smaa_handheld = true
+banjo_renut_smaa_docked = true
 
 # Frame rate cap: "Game" (the game's own pace: PGR3 at 30 frames a second as on the Xbox 360, Geometry Wars at
 # the display's), "Off" (up to the display's 60: smoother, PGR3's speed motion blur weaker) or a number.

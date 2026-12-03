@@ -34,11 +34,17 @@ SHIPPED = {
     'banjo_renderer': '"renut"',
     'renut_gpu_backend': '"deko3d"',
     'banjo_renut_render_height_handheld': '720',
-    'banjo_renut_render_height_docked': '1080',
+    # pgr3-nx (2026-12-03, the user, for the release: "docked default to be 720p 4x MSAA + SMAA handheld can stay how it
+    # is currently"): docked 720 lines on the 1080 display; each mode its own MSAA and SMAA.
+    'banjo_renut_render_height_docked': '720',
     'banjo_renut_display_height_docked': '1080',
     'banjo_renut_dynamic_resolution': 'false',
-    # The base's MSAA (off); the game's own count is the user's decision.
+    # The base's MSAA (off) as the single key, for a build without the per-mode ones.
     'msaa_level': '1',
+    'msaa_level_handheld': '1',
+    'msaa_level_docked': '4',
+    'banjo_renut_smaa_handheld': 'true',
+    'banjo_renut_smaa_docked': 'true',
     'disable_msaa': 'false',
     'renut_shadow_resolution': '"1x"',
     'renut_ambient_occlusion': '"Half"',
@@ -95,6 +101,10 @@ COMMENTS = {
 }
 # Keys the base has not, put right after another key's line (else before the first [section]).
 AFTER = {
+    'msaa_level_handheld': 'msaa_level',
+    'msaa_level_docked': 'msaa_level_handheld',
+    'banjo_renut_smaa_handheld': 'msaa_level_docked',
+    'banjo_renut_smaa_docked': 'banjo_renut_smaa_handheld',
     'masseffect_io_ranges_mb': 'banjo_renut_stream_cache_mb',
     'masseffect_io_ranges_min_kb': 'masseffect_io_ranges_mb',
     'pgr3_io_async_min_kb': 'masseffect_io_ranges_min_kb',
@@ -104,7 +114,10 @@ AFTER = {
 PLAY = {'banjo_renut_diag_resolve_trace': 'false', 'banjo_renut_diag_gpu_shaders': 'false',
         'banjo_renut_diag_terrain': 'false', 'log_level': '"off"', 'banjo_show_profiler': 'false',
         'banjo_show_fps': 'false', 'switch_profile_stacks': 'false', 'banjo_cpu_profiler': 'false',
-        'renut_gpu_profile': '0.0', 'switch_perf_count_calls': 'false'}
+        'renut_gpu_profile': '0.0', 'switch_perf_count_calls': 'false',
+        # pgr3-nx (2026-12-03, the user, for the release: "make sure you turn off all logging but crash logs"): no log
+        # file (log_level "off" also keeps deko3d.log and rex_profile.log shut), no variant list; rex_crash.log stays.
+        'log_file_writer': 'false', 'banjo_deko3d_variant_log': 'false'}
 # The in-run A/B: the fast draw (25), pipelines by content (28), whole-buffer copies (22), the setters' touch compare
 # (26), merged draws (33), mesh objects (42), the machine copies (70); 1 (a Vulkan-only key) is the do-nothing control.
 AB = {'banjo_renut_ab_targets': '"25,28,22,26,33,42,70,1"', 'banjo_renut_ab_s': '30',

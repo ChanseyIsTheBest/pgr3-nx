@@ -17,6 +17,9 @@ disable_msaa = false
 banjo_shader_misses = ""
 log_level = "off"
 log_file_writer = false
+# pgr3-nx (2026-12-03, the user: "turn off all logging but crash logs"): log_level "off" writes no log, no deko3d.log
+# and no rex_profile.log; rex_crash.log stays (the crash handler writes it whatever the log keys say).
+switch_perf_count_calls = false
 switch_software_keyboard = true
 banjo_show_profiler = false
 banjo_show_fps = false
@@ -230,7 +233,14 @@ ssasr_gpu_texel_step_size = false
 # x1.2 (render/graphics_options.cpp SurfaceRenderScale). Not pixel-identical: those three as sharp as on the 360.
 pgr3_xbox_size_aux = 7
 banjo_renut_render_height_handheld = 720
-banjo_renut_render_height_docked = 1080
+# pgr3-nx (2026-12-03, the user, for the release: "I want docked default to be 720p 4x MSAA + SMAA handheld can stay how
+# it is currently"): docked 720 lines (PGR3's 3D at x1.2, the display 1080), 4x MSAA and SMAA; handheld 720 lines, no
+# MSAA, SMAA (as before). Each mode its own MSAA and SMAA keys (banjo_renut_tuning.cpp; the game menu's rows).
+banjo_renut_render_height_docked = 720
+msaa_level_handheld = 1
+msaa_level_docked = 4
+banjo_renut_smaa_handheld = true
+banjo_renut_smaa_docked = true
 banjo_renut_display_height_docked = 1080
 banjo_renut_upscale_filter = 0
 banjo_renut_host_mips = false

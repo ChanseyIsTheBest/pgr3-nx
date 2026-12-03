@@ -87,7 +87,50 @@ inline const ThrottleText kThrottleText[blur::kMenuLanguages] = {
     {"右搖桿油門", "向右推右搖桿加速：推到底為全油門，推一半為一半油門。右搖桿不再控制鏡頭；ZR 仍為全油門。"},
 };
 
+// pgr3-nx (2026-12-03, the user: "split MSAA and SMAA settings for docked and handheld"): the mode in each row's label.
+struct ModeText {
+  const char *handheld, *docked;
+};
+inline const ModeText kModeText[blur::kMenuLanguages] = {
+    {"handheld", "TV"},          {"portable", "TV"},        {"Handheld", "TV"},        {"portatile", "TV"},
+    {"portátil", "TV"},          {"przenośny", "TV"},       {"портативный", "ТВ"},     {"portátil", "TV"},
+    {"携帯モード", "TVモード"}, {"휴대 모드", "TV 모드"}, {"掌机模式", "电视模式"}, {"掌機模式", "TV模式"},
+};
+
+// The base's one row for both modes as two: its key's per-mode keys (banjo_renut_tuning.cpp), each with its default.
+inline void SplitRow(std::vector<blur::GameMenuDialog::Setting> &settings, const std::string &key,
+                     const ModeText &mode, const char *handheld_raw, const char *docked_raw) {
+  for (size_t i = 0; i < settings.size(); ++i) {
+    if (settings[i].key != key)
+      continue;
+    blur::GameMenuDialog::Setting h = settings[i], d = settings[i];
+    h.key = key + "_handheld";
+    d.key = key + "_docked";
+    h.label = settings[i].label + " (" + mode.handheld + ")";
+    d.label = settings[i].label + " (" + mode.docked + ")";
+    for (int c = 0; c < int(h.choices.size()); ++c) {
+      if (h.choices[c].raw == handheld_raw)
+        h.default_choice = c;
+      if (d.choices[c].raw == docked_raw)
+        d.default_choice = c;
+    }
+    settings[i] = std::move(h);
+    settings.insert(settings.begin() + long(i) + 1, std::move(d));
+    return;
+  }
+}
+
 inline void Rows(std::vector<blur::GameMenuDialog::Setting> &settings, int language_row, const std::string &) {
+  const int lang = language_row >= 0 && language_row < blur::kMenuLanguages ? language_row : 0;
+  // The release's defaults (app/pgr3_switch_defaults.toml): SMAA in both modes, MSAA off handheld and 4x docked.
+  SplitRow(settings, "banjo_renut_smaa", kModeText[lang], "true", "true");
+  SplitRow(settings, "msaa_level", kModeText[lang], "1", "4");
+  // Docked's fixed resolution: 720 lines is PGR3's default (the menu's reset goes there).
+  for (auto &s : settings)
+    if (s.key == "banjo_renut_render_height_docked")
+      for (int c = 0; c < int(s.choices.size()); ++c)
+        if (s.choices[c].raw == "720")
+          s.default_choice = c;
   const MotionBlurText &t =
       kMotionBlurText[language_row >= 0 && language_row < blur::kMenuLanguages ? language_row : 0];
   const std::string off = blur::GameMenuText(blur::C_OFF);
@@ -100,10 +143,10 @@ inline void Rows(std::vector<blur::GameMenuDialog::Setting> &settings, int langu
   x.help = std::move(help);
   x.choices = {{t.high, "0", "0"}, {t.low, "1", "1"}, {off, "2", "2"}};
   x.default_choice = 0;  // High: the game's own
-  // Under the anti-aliasing rows (SMAA, then MSAA); at the end when neither is there.
+  // Under the anti-aliasing rows (SMAA, then MSAA, each per mode); at the end when none is there.
   size_t at = settings.size();
   for (size_t i = 0; i < settings.size(); ++i)
-    if (settings[i].key == "msaa_level" || (settings[i].key == "banjo_renut_smaa" && at == settings.size()))
+    if (settings[i].key.rfind("msaa_level", 0) == 0 || settings[i].key.rfind("banjo_renut_smaa", 0) == 0)
       at = i + 1;
   settings.insert(settings.begin() + long(at), std::move(x));
   // The right stick as the accelerator, under Motion blur (off by default: it takes the camera off the right stick).
