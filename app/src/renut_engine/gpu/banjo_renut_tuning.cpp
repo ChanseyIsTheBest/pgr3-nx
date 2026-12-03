@@ -392,6 +392,16 @@ REXCVAR_DEFINE_STRING(banjo_renut_smaa_after_ps, "981A6A58F2ABFA42", "Banjo/Enha
                       "banjo_renut_smaa: pixel shaders (16-digit hex hashes, comma separated) whose draw is the frame's "
                       "final composite; SMAA runs on its target right after it, once a frame. N&B: 981A6A58F2ABFA42, "
                       "the bloom and depth-of-field composite before the HUD (emulator trace of 2026-10-21)");
+// ssasr-nx (2026-12-01, for 1.0.1; the user: "make SMAA apply to 3d menu elements which it currently doesn"): composites
+// SMAA also follows that are not the gameplay frame's (the menus' own: SSASR's 3D menus composite with D6F2FBF7B8B8BD8C,
+// the race's shader with other constants). banjo_renut_smaa_after_ps also says which frames are gameplay (the internal
+// resolution and the HUD's upscale follow its shaders: render/surfaces.cpp, render/ui_scale.cpp), so a menu composite
+// listed there would draw the menus at the race's resolution; listed here, SMAA alone runs after it (once a frame, before
+// the menu's 2D, as after the race's).
+REXCVAR_DEFINE_STRING(banjo_renut_smaa_also_after_ps, "", "Banjo/Enhancements",
+                      "banjo_renut_smaa: more pixel shaders (16-digit hex hashes, comma separated) whose draw is a "
+                      "composite SMAA runs after (the menus' own), without counting the frame as gameplay as "
+                      "banjo_renut_smaa_after_ps does (no internal resolution or HUD upscale). SSASR: D6F2FBF7B8B8BD8C");
 // banjo-nx (2026-10-21, internal resolution, the user's request; sa2-nx and Peggle 2 switch resolution by mode too).
 REXCVAR_DEFINE_INT32(banjo_renut_render_height_handheld, 720, "Banjo/Enhancements",
                      "NOT exact, the user's request (2026-10-21): on deko3d, the height of the 3D image in handheld mode: "
@@ -1990,6 +2000,7 @@ bool SmaaOn() {
 int SmaaQuality() { return REXCVAR_GET(banjo_renut_smaa_quality); }
 double SmaaThreshold() { return REXCVAR_GET(banjo_renut_smaa_threshold); }
 std::string SmaaAfterPsList() { return REXCVAR_GET(banjo_renut_smaa_after_ps); }
+std::string SmaaAlsoAfterPsList() { return REXCVAR_GET(banjo_renut_smaa_also_after_ps); }  // ssasr-nx (2026-12-01)
 int32_t SmaaCompareSeconds() { return REXCVAR_GET(banjo_renut_diag_smaa_compare_s); }
 void CountExpAdjust(int adjust) {
   Bump(g_exp_adjust[0], 1);

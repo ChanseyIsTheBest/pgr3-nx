@@ -330,6 +330,10 @@ void RetireTarget(HostSurface &surface) {
   }
   if (surface.handed)  // kameo-nx (2026-11-03): colour targets too (banjo_deko3d_color_handover)
     DepthHandOverBeforeRetireLocked(&surface);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
+  if (surface.depth) {
+    UiDepthPartialBeforeRetireLocked(&surface);  // ssasr-nx (2026-12-01, ssasr_ui_depth_partial)
+    CascadeLayersForgetSurfaceLocked(&surface);  // ssasr-nx (2026-12-01, ssasr_cascade_layers)
+  }
   FreeDepthViews(surface.handover_views);
   FreeDepthViews(surface.handover_row_views);  // ssasr-nx (2026-11-28, ssasr_handover_pingpong)
   surface.stencil_used = false;
@@ -1784,9 +1788,29 @@ void RedirectDepthToUiLocked() {
 
 uint32_t InternalHeightsWord() { return g_internal_heights; }
 
+#if !defined(SSASR_NO_AB) && defined(__SWITCH__)
+// ssasr-nx (2026-12-01, the docked variants' prediction; test builds only, compiled out of the release's SSASR_NO_AB):
+// N seconds after the first ask, the mode is taken as the other one, as a dock or an undock mid-session would make it:
+// the other internal height then takes scale code 6 (CodeForHeightLocked), and the pipeline list records what the
+// variant cache tool's --code-copy 4:6 predicts. 0: the console's own mode.
+REXCVAR_DEFINE_INT32(ssasr_diag_mode_flip_s, 0, "SSASR/Diagnostics",
+                     "Test builds: N seconds after start the console's mode is taken as the other one (a dock or an "
+                     "undock mid-session), 0 off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+#endif
+
 bool ConsoleDocked() {
 #if defined(__SWITCH__)
-  return rex::ui::switch_saltynx::BaseMode(appletGetOperationMode() == AppletOperationMode_Console);
+  const bool docked = rex::ui::switch_saltynx::BaseMode(appletGetOperationMode() == AppletOperationMode_Console);
+#if !defined(SSASR_NO_AB)
+  static const int32_t flip_s = REXCVAR_GET(ssasr_diag_mode_flip_s);
+  if (flip_s > 0) [[unlikely]] {
+    static const auto t0 = std::chrono::steady_clock::now();
+    if (std::chrono::steady_clock::now() - t0 >= std::chrono::seconds(flip_s))
+      return !docked;
+  }
+#endif
+  return docked;
 #else
   return false;
 #endif
@@ -2154,6 +2178,8 @@ uint32_t SurfaceStencilSlotLocked(HostSurface *surface) {
 void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout layout) {
   if (!surface || !surface->texture || surface->layout == layout)
     return;
+  if (surface->depth) [[unlikely]]
+    UiDepthPartialBeforeTransitionLocked(surface, layout);  // ssasr-nx (2026-12-01, ssasr_ui_depth_partial)
   ++g_layout_epoch;  // banjo-nx (2026-10-26, render/textures.h)
   NoteGpuWriteLayoutLocked(layout);  // port 161 (banjo_deko3d_vertex_texture_barrier)
   // banjo-nx (2026-10-19, banjo_deko3d_barrier_lean): from one read layout to another: no barrier (textures.cpp).
@@ -2197,6 +2223,8 @@ void SwapDepthImageLocked(HostSurface &surface, DepthImage &image) {
   image.samples = surface.samples;
   image.format_word = surface.format_word;
 }
+
+uint64_t NewImageGenerationLocked() { return g_next_generation++; }  // ssasr-nx (2026-12-01): surfaces.h
 
 bool MakeDepthImageLocked(const HostSurface &surface, DepthImage &image) {
   plume::RenderDevice *device = Video::Device();

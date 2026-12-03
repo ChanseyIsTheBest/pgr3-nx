@@ -1123,6 +1123,21 @@ static bool DmcKillAllLanes() {
     return on;
 }
 
+// Port 481 (2026-12-02; sleeping-dogs-nx v1.0.4, 19a80fbc, its building and environment shadows,
+// ps_A8E99F60C55F32F0): an export whose scalar half writes some of the vector half's lanes keeps only the other lanes
+// for the vector result (the cut below, port 175), but the vector operands' default lanes followed the uncut mask, so
+// `oC0.zw = ` was given the operands' first two lanes (r0.xy * ...) instead of z and w (r0.yz * r0.xx): HLSL keeps
+// the leading components of a longer value. On unless SD_RECOMP_EXPORT_SPLIT_LANES=0 in the translator's environment
+// (0: every shader's text as before). Only shaders with such an export change; each one is named on stderr
+// (renut_export_split_census).
+static bool SdExportSplitLanes() {
+    static const bool on = [] {
+        const char* v = std::getenv("SD_RECOMP_EXPORT_SPLIT_LANES");
+        return !(v != nullptr && v[0] == '0');
+    }();
+    return on;
+}
+
 void ShaderRecompiler::recompile(const AluInstruction& instr)
 {
 #ifdef RENUT_RECOMP
@@ -1165,6 +1180,11 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
         SCALAR_CONSTANT_0,
         SCALAR_CONSTANT_1
     };
+
+    // Port 481 (SdExportSplitLanes above): declared before op, which reads it by reference, so the export's cut further
+    // down reaches the vector operands' default lanes; op's calls before the cut see the whole mask, as before.
+    uint32_t vectorWriteMask = instr.vectorWriteMask;
+    const bool exportSplitLanes = SdExportSplitLanes();
 
 #ifdef RENUT_RECOMP
     // laneMask selects vector operand lanes explicitly instead of following the write mask.
@@ -1363,8 +1383,12 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
                         break;
                     }
                 #endif
-                    mask = instr.vectorWriteMask != 0 ? instr.vectorWriteMask : 0b1;
+                {
+                    // Port 481: the mask the destination keeps (an export's cut), or the instruction's when off.
+                    const uint32_t lanes = exportSplitLanes ? vectorWriteMask : instr.vectorWriteMask;
+                    mask = lanes != 0 ? lanes : 0b1;
                     break;
+                }
                 }
 
                 for (size_t i = 0; i < 4; i++)
@@ -1581,11 +1605,16 @@ void ShaderRecompiler::recompile(const AluInstruction& instr)
     #endif
     }
 
-    uint32_t vectorWriteMask = instr.vectorWriteMask;
+    // vectorWriteMask: declared before op (port 481).
     // Port 175 (from rehatched-nx, its commit 58ad78b0): an export to a register with no name (not oC0-3 or oDepth)
     // is a plain register write: its masks are not cut, and no '.x = ...' without a name is written.
     if (instr.exportData && !exportRegister.empty())
         vectorWriteMask &= ~instr.scalarWriteMask;
+    // Port 481's census: an export cut to fewer lanes whose vector operands now follow the lanes kept.
+    if (exportSplitLanes && vectorWriteMask != 0 && vectorWriteMask != instr.vectorWriteMask)
+        fprintf(stderr, "renut_export_split_census: %.*s: an export's vector lanes 0x%X of 0x%X (the scalar half writes "
+                        "0x%X)\n", int(exportRegister.size()), exportRegister.data(), vectorWriteMask,
+                        instr.vectorWriteMask, instr.scalarWriteMask);
 
 #ifdef REBLUE_RECOMP
     // A Sgt/Sge whose sources are ShadowTexture taps re-emits per lane as a

@@ -402,6 +402,7 @@ bool SmaaOn();
 int SmaaQuality();
 double SmaaThreshold();
 std::string SmaaAfterPsList();
+std::string SmaaAlsoAfterPsList();  // ssasr-nx (2026-12-01): banjo_renut_smaa_also_after_ps
 int32_t SmaaCompareSeconds();  // banjo_renut_diag_smaa_compare_s
 void CountSkinOnce(uint32_t kind);
 // 2026-10-20: a texture bind whose fetch constant has an exponent adjust (not applied by Renut).

@@ -324,6 +324,8 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} smaa_weights_high_ps ps_6_0)
     renut_host_shader(${TARGET} smaa_blend_ps ps_6_0)
     renut_host_shader(${TARGET} smaa_edge_ref_ps ps_6_0)
+    renut_host_shader(${TARGET} smaa_edge_quad_ps ps_6_0)  # sasrt-nx (2026-12-03, sasrt_gpu_smaa_quad_edges)
+    renut_host_shader(${TARGET} smaa_edge_quad_verify_ps ps_6_0)  # sasrt-nx (2026-12-03, its diagnostic)
     # banjo-nx (2026-10-21, internal resolution): the 3D image scaled to the display's resolution (render/ui_scale.cpp).
     renut_host_shader(${TARGET} ui_upscale_ps ps_6_0)
     renut_host_shader(${TARGET} ui_upscale_bicubic_ps ps_6_0)
@@ -336,6 +338,9 @@ function(renut_gpu_setup TARGET)
     renut_host_shader(${TARGET} stream_convert_cs cs_6_0)
     renut_host_shader(${TARGET} fetch_copy_cs cs_6_0)  # sasrt-nx (2026-11-08, sasrt_gpu_fetch_copy_compute)
     renut_host_shader(${TARGET} texel_readback_cs cs_6_0)  # sasrt-nx (2026-11-08, sasrt_gpu_texel_readback_compute)
+    renut_host_shader(${TARGET} rcp_table_cs cs_6_0)  # ssasr-nx (2026-12-01): the GPU's reciprocals (pass rcptab)
+    renut_host_shader(${TARGET} rcp_mantissa_cs cs_6_0)  # ssasr-nx (2026-12-01): its reciprocal model (preshader)
+    renut_host_shader(${TARGET} present_lut_cs cs_6_0)  # ssasr-nx (2026-12-01): the scan-out by the compute engine
     renut_host_shader(${TARGET} target_readback_cs cs_6_0)
 
     renut_xenos_shader_cache(${TARGET})

@@ -1588,6 +1588,7 @@ bool TakeTwinCapture(u32 device_va, const DrawCall &call, DrawCapture *capture) 
   if (DeltasVerifyOn())  // M7: off, never assigned this run
     capture->verify.clear();
   capture->call = call;
+  SasrtNoteKickStreams(bytes);  // sasrt-nx (2026-12-02, sasrt_renut_kick_stream_copies; nothing when off)
   capture->call.up_vertices = nullptr;
   capture->call.up_indices = nullptr;
   return capture;
@@ -1729,6 +1730,7 @@ DrawCapture *CaptureDeferred(u32 device_va, const DrawCall &call) {
   if (DeltasVerifyOn())  // M7: off, never assigned this run
     capture->verify.clear();
   capture->call = call;
+  SasrtNoteKickStreams(bytes);  // sasrt-nx (2026-12-02, sasrt_renut_kick_stream_copies; nothing when off)
   capture->call.up_vertices = nullptr;
   capture->call.up_indices = nullptr;
   if (DeltasOn()) {  // (the caller holds g_delta.mutex then)
@@ -2587,6 +2589,7 @@ void LayoutGuardInit() {
   capture->call.up_vertices = nullptr;
   capture->call.up_indices = nullptr;
   const auto *bytes = reinterpret_cast<const u8 *>(device);
+  SasrtNoteKickStreams(bytes);  // sasrt-nx (2026-12-02, sasrt_renut_kick_stream_copies; nothing when off)
   // ssasr-nx (2026-11-28, the heavy scenes' host top 10): with Blur's fix off (the defaults) the call only cleared the
   // count (60 ns a draw on the console): done here, the call skipped. The same set either way.
   static int stack_mode = 0;

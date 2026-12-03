@@ -2,6 +2,7 @@
  * @file    gpu/render/upload_ring.cpp
  */
 #include "renut_engine/gpu/render/upload_ring.h"
+#include "renut_engine/gpu/render/upload_ring_sizes.h"  // port 506
 
 #include <algorithm>
 #include <cstring>
@@ -52,16 +53,51 @@ bool UploadRing::Init(plume::RenderDevice *device, const char *name, bool consta
 }
 
 bool UploadRing::AddChunk(uint64_t min_size) {
-  const uint64_t size = std::max(kChunkSize, min_size);
   // Guest shaders on Vulkan read their constants with vk::RawBufferLoad from
   // these allocations: CONSTANT is what gives plume's Vulkan buffer a device
   // address (see AddressableBufferFlags).
-  auto buffer = device_->createBuffer(plume::RenderBufferDesc::UploadBuffer(
-      size, plume::RenderBufferFlag::CONSTANT | plume::RenderBufferFlag::VERTEX |
-                plume::RenderBufferFlag::INDEX | plume::RenderBufferFlag::DEVICE_ADDRESSABLE |
-                (host_cached_ ? plume::RenderBufferFlag::HOST_CACHED : plume::RenderBufferFlag::NONE)));
+  const auto flags = plume::RenderBufferFlag::CONSTANT | plume::RenderBufferFlag::VERTEX |
+                     plume::RenderBufferFlag::INDEX | plume::RenderBufferFlag::DEVICE_ADDRESSABLE |
+                     (host_cached_ ? plume::RenderBufferFlag::HOST_CACHED : plume::RenderBufferFlag::NONE);
+  auto try_create = [&](uint64_t bytes) {
+    return device_->createBuffer(plume::RenderBufferDesc::UploadBuffer(bytes, flags));
+  };
+  uint64_t size = std::max(kChunkSize, min_size);
+  // Port 506's test (dmc_upload_ring_fail_inject): this chunk's full-size tries refused, as a driver short of memory
+  // would, so the reclaim and the smaller sizes run.
+  const bool inject = fail_inject_ && ++chunks_tried_ % fail_inject_ == 0;
+  const uint64_t full = size;
+  auto try_sized = [&](uint64_t bytes) {
+    return inject && bytes == full ? std::unique_ptr<plume::RenderBuffer>() : try_create(bytes);
+  };
+  auto buffer = try_sized(size);
+  // Port 506 (dmc_devil-nx v1.0.1, 546fed5; dmc_upload_ring_reclaim, the callback set only when on): GPU memory
+  // reclaimed and the chunk tried again, then smaller chunks (8 MB, 4 MB, the request rounded up to 1 MB, the request:
+  // never less than it). Without the callback: one try, as before.
+  if (!buffer && reclaim_fn_) {
+    reclaim_fn_();
+    buffer = try_sized(size);
+    if (!buffer && size > min_size) {
+      uint64_t smaller[4];
+      const size_t count = UploadChunkFallbacks(size, min_size, smaller);  // upload_ring_sizes.h (tested)
+      for (size_t i = 0; i < count && !buffer; ++i) {
+        if (auto next = try_sized(smaller[i])) {
+          size = smaller[i];
+          buffer = std::move(next);
+        }
+      }
+    }
+  }
+  if (inject && buffer) {
+    static uint32_t injected = 0;
+    if (injected++ < 8)
+      RGPU_INFO("Upload ring '{}': dmc_upload_ring_fail_inject: the {}-byte chunk refused, {} bytes made after the "
+                "reclaim", name_, full, size);
+  }
   if (!buffer) {
-    RGPU_ERROR("Upload ring '{}': createBuffer({} bytes) failed", name_, size);
+    static uint32_t logged = 0;
+    if (logged++ < 16)
+      RGPU_ERROR("Upload ring '{}': createBuffer({} bytes, at least {}) failed", name_, size, min_size);
     return false;
   }
   void *mapped = buffer->map();

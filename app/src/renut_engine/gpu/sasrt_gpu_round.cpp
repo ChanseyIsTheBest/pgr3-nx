@@ -774,7 +774,35 @@ const char *AbName(int target) {
   for (int i = 0; i < kCount; ++i)
     if (AbTargetOf(i) == target)
       return kNames[i];
-  return nullptr;
+  // ssasr-nx (2026-11-30, the shader-cost goal's batch 1; render/draw.cpp, tools/deko3d_glsl_opt.py): its own numbers.
+  switch (target) {
+  case 306: return "fetch constants 8-15's conversion words as constants (ssasr_gpu_fetch_conversion_hi)";
+  case 307: return "fetch constants 0-15's scale codes as constants (ssasr_gpu_fetch_scale_spec)";
+  case 308: return "bound vertex fetches' fetch index as a constant (ssasr_gpu_vfetch_index)";
+  case 309: return "bound vertex fetches' offset and stride as constants (ssasr_gpu_vfetch_layout)";
+  case 310: return "bound vertex fetches' byte order as a constant (ssasr_gpu_vfetch_order)";
+  case 311: return "bound vertex fetches 4-15's types as constants (ssasr_gpu_vfetch_types_hi)";
+  case 312: return "the texel step's size round trip left out where the scale code is 0 (ssasr_gpu_size_roundtrip)";
+  case 313: return "the pixel origin known (0, 0) (ssasr_gpu_pixel_origin_spec)";
+  case 314: return "the host vertex index's offset known 0 (ssasr_gpu_base_index_spec)";
+  case 315: return "the byte order's selects folded (ssasr_gpu_vfetch_order_select)";
+  case 316: return "the shader-cost batch 1 (306-315) all at once";
+  case 317: return "colour resolves copy only what the target's draws changed (ssasr_resolve_dirty_rect)";
+  case 318: return "the frame's last resolve scanned out from the target's first rows (ssasr_scanout_rows_handover)";
+  case 319: return "the UI depth target filled only where draws use it (ssasr_ui_depth_partial)";
+  case 304: return "the shadow cascades drawn straight into the array's layers (ssasr_cascade_layers)";
+  // ssasr-nx (2026-12-01, the Sunshine Tour shader work; render/draw.cpp, tools/deko3d_glsl_opt.py)
+  case 330: return "a stacked texture's layer count as a constant (ssasr_gpu_stack_layers_spec)";
+  case 331: return "the clamps' -FLT_MAX read, not negated (ssasr_gpu_flt_max_neg)";
+  case 332: return "a scaled texture's texel step size made on the CPU (ssasr_gpu_texel_step_size)";
+  case 333: return "the texel step's reciprocal from the GPU's table (ssasr_gpu_texel_step_rcp)";
+  case 334: return "the pixel shaders' exact uniform arithmetic once a draw (ssasr_gpu_preshader)";
+  case 335: return "the Sunshine Tour shader items (330-334) all at once";
+  case 336: return "the preshader's reciprocals by the GPU's model (ssasr_gpu_preshader_rcp)";
+  case 337: return "the scan-out through the gamma table by the compute engine (ssasr_present_compute)";
+  case 327: return "the shader-cost batch 2 (317-326) all at once";
+  default: return nullptr;
+  }
 }
 
 std::string Report() {

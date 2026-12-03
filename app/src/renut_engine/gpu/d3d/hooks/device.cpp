@@ -29,10 +29,12 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <rex/hook.h>
+#include <rex/system/thread_state.h>  // sasrt-nx (2026-12-03): sasrt_diag_fence_callers
 
 #include "renut_engine/gpu/banjo_renut_tuning.h"  // banjo-nx: CountFenceQuery
 #include "renut_engine/gpu/banjo_renut_checks.h"  // banjo-nx (package 27c): QueueKickFlush
@@ -805,6 +807,73 @@ u32 D3DDevice_SetRingBufferParameters_hook(u32 /*device*/, u32 /*parameters*/) {
   return 0;  // S_OK
 }
 
+// sasrt-nx (2026-12-03, Carrier Zone: the game thread waited on fences 160-800 ms a second, ~1 a frame; Ocean View and
+// Snaking Skies ~7 a second): sasrt_diag_fence_callers groups the waits that waited by the blocker type and the guest's
+// return address with the two callers above it (the stack's back chain), and every 10 s logs the costliest.
+REXCVAR_DEFINE_BOOL(sasrt_diag_fence_callers, false, "SASRT/Diagnostics",
+                    "Every 10 s: the fence waits (CDevice::BlockOnFence) that waited, by blocker type and guest caller "
+                    "(return address and two callers above), with their count, time and how many fences were queued "
+                    "after the waited one")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+struct FenceCallerStat {
+  uint64_t n = 0;
+  double ms = 0.0, worst = 0.0;
+  int64_t behind = 0;
+};
+std::mutex g_fence_callers_mutex;
+std::unordered_map<uint64_t, FenceCallerStat> g_fence_callers;  // key: type << 56 | lr1 hash ^ lr
+std::unordered_map<uint64_t, std::array<u32, 4>> g_fence_caller_names;
+std::chrono::steady_clock::time_point g_fence_callers_next{};
+void NoteFenceCaller(u32 type, u32 fence, double ms) {
+  static const bool on = REXCVAR_GET(sasrt_diag_fence_callers);
+  if (!on)
+    return;
+  u32 lr = 0, c1 = 0, c2 = 0;
+  if (auto *ts = rex::runtime::ThreadState::Get()) {
+    const PPCContext &c = *ts->context();
+    lr = u32(c.lr);
+    u32 sp = c.r1.u32;
+    for (int i = 0; i < 2 && sp; ++i) {
+      const auto *back = GuestPtr<const be_u32>(sp);
+      if (!back)
+        break;
+      const u32 b = *back;
+      // Port 517: the back chain only upwards and within 1 MB (one thread's stack): a garbage link is not followed into
+      // memory that may not be mapped.
+      if (!b || b <= sp || b - sp > (1u << 20))
+        break;
+      const auto *saved = GuestPtr<const be_u32>(b - 8);
+      (i == 0 ? c1 : c2) = saved ? u32(*saved) : 0;
+      sp = b;
+    }
+  }
+  const uint64_t key = (uint64_t(type & 0xFF) << 56) ^ (uint64_t(lr) << 24) ^ (uint64_t(c1) * 0x9E3779B1u) ^ c2;
+  const int64_t behind = int64_t(int32_t(g_queued_fence.load(std::memory_order_relaxed) - fence));
+  std::lock_guard lock(g_fence_callers_mutex);
+  FenceCallerStat &s = g_fence_callers[key];
+  ++s.n;
+  s.ms += ms;
+  s.worst = std::max(s.worst, ms);
+  s.behind = std::max<int64_t>(s.behind, behind);
+  g_fence_caller_names[key] = {type, lr, c1, c2};
+  const auto now = std::chrono::steady_clock::now();
+  if (now < g_fence_callers_next)
+    return;
+  g_fence_callers_next = now + std::chrono::seconds(10);
+  std::vector<std::pair<uint64_t, FenceCallerStat>> v(g_fence_callers.begin(), g_fence_callers.end());
+  std::sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.second.ms > b.second.ms; });
+  std::string out;
+  for (size_t i = 0; i < v.size() && i < 8; ++i) {
+    const auto &nm = g_fence_caller_names[v[i].first];
+    out += fmt::format("{}type {} lr {:08X} < {:08X} < {:08X}: {} waits {:.1f} ms (worst {:.1f}), up to {} fences behind",
+                       i ? "; " : "", nm[0], nm[1], nm[2], nm[3], v[i].second.n, v[i].second.ms, v[i].second.worst,
+                       v[i].second.behind);
+  }
+  RGPU_INFO("[sasrt] fence waits by caller, 10 s (sasrt_diag_fence_callers): {}", out.empty() ? "none" : out);
+  g_fence_callers.clear();
+  g_fence_caller_names.clear();
+}
+
 // void CDevice::BlockOnFence(DWORD Fence, CBlocker::Type, BOOL NoKick)
 // [0x8225D370]: every fence wait (D3DDevice_BlockOnFence, resource locks and
 // destruction, InvalidateConstants). As the original: kick the fence if no
@@ -812,7 +881,7 @@ u32 D3DDevice_SetRingBufferParameters_hook(u32 /*device*/, u32 /*parameters*/) {
 // complete it (KickFence).
 // The original polls through CBlocker::Check, which after 5 s without
 // progress dumps the GPU's registers and traps.
-u32 BlockOnFence_hook(u32 device_va, u32 fence, u32 /*type*/, u32 /*no_kick*/) {
+u32 BlockOnFence_hook(u32 device_va, u32 fence, u32 type, u32 /*no_kick*/) {
   banjo::renut_gpu::CountFenceQuery();  // banjo-nx (package 27c): the stream checks' design
   auto *bytes = GuestPtr<u8>(device_va);
   if (!bytes || !FencePending(bytes, fence))
@@ -846,8 +915,9 @@ u32 BlockOnFence_hook(u32 device_va, u32 fence, u32 /*type*/, u32 /*no_kick*/) {
     if (!covered)
       ::renut::gpu::host_batch::Add(::renut::gpu::host_batch::kFenceWaitsKicked);
   }
-  renut::frame_stats::OnGameThreadWait(
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waiting).count());
+  const double waited_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waiting).count();
+  renut::frame_stats::OnGameThreadWait(waited_ms);
+  NoteFenceCaller(type, fence, waited_ms);  // sasrt-nx (2026-12-03, sasrt_diag_fence_callers)
   return 0;
 }
 
@@ -1505,6 +1575,13 @@ void D3D_InitializeApiState_hook(u32 device) {
   InitializeApiState(native::DeviceAt(device));
 }
 u32 D3D_InitializePresentationParameters_hook(u32 device, u32 parameters) {
+  // Port 512 (vivapinata-nx 7cd9761f, 2026-12-02): port 496's frame_cap "Game" read the presentation interval only in
+  // InitializeTitleDevice (Direct3D_CreateDevice's path). A game that sets its device up with its own init calls this
+  // instead (Viva Pinata: sub_821C0480 calls the init sub_8246BB88 itself), so "Game" never saw its interval 2 and
+  // paced as "Off". Every path through the presentation parameters passes here: read it here as well (a reset's new
+  // parameters too). frame_cap "Off" or a number still decides as before.
+  if (parameters)
+    renutSetPresentationInterval(LoadGuestU32(parameters + 52));
   return InitializePresentationParameters(native::DeviceAt(device), parameters) ? 1 : 0;
 }
 void D3D_CDevice_Uninitialize_hook(u32 device) {

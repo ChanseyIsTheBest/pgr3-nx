@@ -35,6 +35,9 @@
 #include "renut_engine/gpu/render/graphics_options.h"
 #include "renut_engine/gpu/backend/video.h"
 #include <rex/cvar.h>
+#if defined(PLUME_DEKO3D)
+#include <plume_deko3d.h>  // port 506: Deko3DReleaseEmptyImageChunks, Deko3DRegionGiveBack
+#endif
 
 // Port 397 (Fable 2 NX, 2026-11-26): a lock-driven texture's hash checked at every check, not only while watched (the 8
 // frames after an unlock) or when a verify is due. Fable 2's video decoder locks and unlocks a video's luma plane once
@@ -42,6 +45,17 @@
 // the next verify (12 to 36 frames on the Switch), and the two planes the video alternates flickered. CheckedHash
 // costs little while the store cards prove the pages unwritten (the base's default); a port without them may turn it
 // off.
+// Port 476 (2026-12-01; the idea from Thorhax's usf4-nx, usf4_renut_static_linear_textures, its
+// docs/deko3d-renderer-usf4.md section 6, measured on the console: 11.3 GB hashed every 10 s down to 0.7 GB, the render
+// thread 6.4 -> 2.8 ms a frame). On by default at the user's word (2026-12-01: "try and make most of them on by
+// default please"). See RefreshLinearLocked.
+REXCVAR_DEFINE_BOOL(renut_static_linear_textures, true, "Renut",
+                    "A linear (CPU-written) texture whose whole guest data hashed the same at 60 checks in a row is "
+                    "checked by its sampled hash (its ends and eight spans) each frame and by its whole hash every "
+                    "16th frame (staggered by address); any change found sends it back to the whole hash every "
+                    "frame. Only in a build without store cards (with them, unchanged pages are not hashed at all). "
+                    "Not exact: a CPU write the samples miss shows up to 16 frames late (a glyph atlas, a decal "
+                    "map); false = the whole hash every frame, as before");
 REXCVAR_DEFINE_BOOL(renut_lock_textures_always_checked, true, "Banjo/Renut",
                     "A texture the CPU locked is hash-checked at every bind, not only in the 8 frames after an unlock "
                     "(Fable 2 NX: video planes written without a lock flickered). Cheap with the store cards on. false: "
@@ -67,8 +81,22 @@ REXCVAR_DEFINE_BOOL(renut_two_component_swizzle, true, "Renut",
                     "A two-component texture (8_8, 16_16, 16_16_FLOAT, 32_32_FLOAT, DXN) fetched in Z or W reads its "
                     "second component there, as the Xbox 360 does (RGGG). false: 0 and 1 from the host view, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// Port 482 (2026-12-02; sleeping-dogs-nx v1.0.5, 13ecffb8, its Dynamic Resolution texture flicker fix). Exact: a cache
+// answer is reused only for the ratio it was made at.
+REXCVAR_DEFINE_BOOL(sd_renut_scale_ratio_keys, true, "Renut",
+                    "The sampler and viewport caches are keyed on a scale code's ratio as well as the code: dynamic "
+                    "resolution gives codes 4 and 6 new ratios at run time, and a resolve destination's sampler "
+                    "(its LOD range log2 of the ratio) made at the old one was reused, flickering ground textures in "
+                    "Sleeping Dogs. false: the code alone, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
+
+// Port 482: sd_renut_scale_ratio_keys, latched.
+bool ScaleRatioKeysOn() {
+  static std::atomic<int8_t> on_latch{0};
+  return ::rex::LatchedFlag(on_latch, [] { return bool(REXCVAR_GET(sd_renut_scale_ratio_keys)); });
+}
 
 // Port 407: renut_lock_whole_hash, latched.
 inline bool LockWholeHash() {
@@ -159,6 +187,24 @@ REXCVAR_DEFINE_INT32(sasrt_resolve_remake_carry, 1, "SASRT/Graphics",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 uint64_t g_resolve_carried = 0, g_resolve_carry_failed = 0;
 std::unordered_map<uint64_t, uint32_t> g_samplers;  // sampler key -> slot
+// Port 482 (sd_renut_scale_ratio_keys): the samplers of a scaled LOD (Factor() > 1: maxLOD is log2 of the ratio) by
+// their key and the ratio; g_samplers keeps the others, so a code whose ratio fell to 1 or below never gets one of
+// these. g_scaled_any: the first such slot of each key, the answer when the table is full (what the code alone gave).
+struct ScaledSamplerKey {
+  uint64_t bits = 0, ratio = 0;
+  bool operator==(const ScaledSamplerKey &) const = default;
+};
+struct ScaledSamplerKeyHash {
+  size_t operator()(const ScaledSamplerKey &k) const noexcept {
+    uint64_t h = k.bits ^ (k.ratio * 0x9E3779B97F4A7C15ull);
+    h ^= h >> 30;
+    h *= 0xBF58476D1CE4E5B9ull;
+    h ^= h >> 27;
+    return size_t(h);
+  }
+};
+std::unordered_map<ScaledSamplerKey, uint32_t, ScaledSamplerKeyHash> g_scaled_samplers;
+std::unordered_map<uint64_t, uint32_t> g_scaled_any;
 std::vector<std::unique_ptr<plume::RenderSampler>> g_sampler_objects;
 uint64_t g_frame = 1;
 
@@ -1184,6 +1230,7 @@ void Retire(HostTexture &t) {
   ++g_texture_epoch;  // banjo-nx (CPU proposal 2)
   BumpTextureBindings(t);  // banjo-nx (2026-10-27)
   DepthHandOverForgetLocked(t);  // banjo-nx (2026-10-19, banjo_deko3d_depth_handover)
+  CascadeLayersForgetTextureLocked(t);  // ssasr-nx (2026-12-01, ssasr_cascade_layers)
   if (t.slot != UINT32_MAX && t.slot != kInvalidDescriptor)
     Video::FreeTextureSlotLocked(t.slot);
   t.slot = UINT32_MAX;
@@ -1946,6 +1993,18 @@ bool UploadDirtyRowsLocked(HostTexture &t, const TextureFetch &fetch) {
   return true;
 }
 
+// Port 476 (renut_static_linear_textures): the steady linear textures' checks so far: by the samples, by the whole
+// hash, and changes found (each sends its texture back to the whole hash every frame).
+uint64_t g_steady_linear[3] = {};
+constexpr uint32_t kSteadyChecks = 60;
+constexpr uint64_t kSteadyWholeEvery = 16;
+
+bool SteadyLinearOn() {
+  static std::atomic<int8_t> latch{0};
+  return ::rex::LatchedFlag(latch, [] { return bool(REXCVAR_GET(renut_static_linear_textures)); }) &&
+         !banjo::renut_gpu::StoreCardsOn();
+}
+
 void RefreshLinearLocked(HostTexture &t, const TextureFetch &fetch) {
   ApplyUnlocksLocked();
   auto upload = [&](uint64_t hash) {
@@ -1988,14 +2047,44 @@ void RefreshLinearLocked(HostTexture &t, const TextureFetch &fetch) {
       t.uploaded = Upload(t, fetch, true);
     }
   } else {
-    const uint64_t hash = CheckedHash(fetch, t, false);
-    if (hash != t.content_hash) {
-      upload(hash);
-      t.dynamic = ++t.changes >= kDynamicChanges;
-      t.verified_frame = g_frame;
-    } else {
-      t.changes = 0;
+    // Port 476: a steady texture's frames between its whole checks: the sampled hash only.
+    const bool steady = t.linear_steady && SteadyLinearOn();
+    bool sampled_same = false;
+    if (steady && ((g_frame + (t.guest_va >> 12)) % kSteadyWholeEvery) != 0) {
+      sampled_same = SampleHash(fetch, t) == t.steady_sample_hash;
+      if (sampled_same) {
+        ++g_steady_linear[0];
+      } else {
+        t.linear_steady = false;  // changed where the samples read: the whole hash below, and every frame again
+        t.steady_checks = 0;
+        ++g_steady_linear[2];
+      }
+    } else if (steady) {
+      ++g_steady_linear[1];
     }
+    if (!sampled_same) {
+      const uint64_t hash = CheckedHash(fetch, t, false);
+      if (hash != t.content_hash) {
+        upload(hash);
+        t.dynamic = ++t.changes >= kDynamicChanges;
+        t.verified_frame = g_frame;
+        if (t.linear_steady)
+          ++g_steady_linear[2];
+        t.linear_steady = false;  // port 476
+        t.steady_checks = 0;
+      } else {
+        t.changes = 0;
+        if (!t.linear_steady && SteadyLinearOn() && ++t.steady_checks >= kSteadyChecks) {  // port 476
+          t.linear_steady = true;
+          t.steady_sample_hash = SampleHash(fetch, t);
+        }
+      }
+    }
+    const uint64_t n = g_steady_linear[0] + g_steady_linear[1];
+    if (steady && (n & (n - 1)) == 0 && n >= 4096)
+      RGPU_INFO("[renut] renut_static_linear_textures: {} checks of steady linear textures by their samples, {} by "
+                "their whole hash, {} changes found",
+                g_steady_linear[0], g_steady_linear[1], g_steady_linear[2]);
   }
   t.unlocked = false;
 }
@@ -2172,26 +2261,31 @@ constexpr uint64_t kColdFrames = 120;
 constexpr uint64_t kColdFramesUrgent = 8;
 bool g_memory_pressure = false;  // the last check found less than the reserve left
 
-void EvictColdTexturesLocked(uint64_t reserve) {
+// Port 506 (dmc_devil-nx v1.0.1, 546fed5; dmc_upload_ring_reclaim): 'force', from ReclaimUploadMemoryLocked when an
+// upload chunk could not be made: the parked, pooled and cold textures go whatever the budget says (cold after
+// kColdFramesUrgent frames). Without force: as before.
+void EvictColdTexturesLocked(uint64_t reserve, bool force = false) {
   const bool slots = Video::TextureSlotsInUseLocked() >= kEvictPressureSlots;
   uint64_t left = 0, used = 0, budget = 0;
   bool low = false;
   if (!slots) {
     const GpuMemoryUsage memory = QueryGpuMemory(State().device.get());
-    if (!memory.valid)
+    if (memory.valid) {
+      // The device-local heaps where there are any (a PC's video memory); otherwise the shared ones.
+      const bool local = memory.local_budget != 0;
+      budget = local ? memory.local_budget : memory.shared_budget;
+      used = local ? memory.local_used : memory.shared_used;
+      left = budget > used ? budget - used : 0;
+    } else if (!force) {
       return;
-    // The device-local heaps where there are any (a PC's video memory); otherwise the shared ones.
-    const bool local = memory.local_budget != 0;
-    budget = local ? memory.local_budget : memory.shared_budget;
-    used = local ? memory.local_used : memory.shared_used;
-    if (!budget)
+    }
+    if (!force && !budget)
       return;
-    left = budget > used ? budget - used : 0;
     // sasrt-nx (2026-11-09, sasrt_memory_governor; port 58): while the heap and the GPU region are low, too (the budget
     // is the driver's figure, the governor's is what a block or an allocation can still have)
     low = banjo::renut_gpu::MemoryLow();
-    g_memory_pressure = left < reserve || low;
-    if (left >= reserve && !low)
+    g_memory_pressure = force || left < reserve || low;
+    if (!force && left >= reserve && !low)
       return;
     DropParkedTexturesLocked();  // port 168: the parked textures first
     // renut-ultimate (2026-11-17, port 148): blur_renut_texture_pool's kept images first (Video::DropTexturePoolLocked).
@@ -2203,7 +2297,8 @@ void EvictColdTexturesLocked(uint64_t reserve) {
     }
   }
   const uint64_t cold_frames =
-      !slots && (left < reserve / 2 || (low && banjo::renut_gpu::MemoryCritical())) ? kColdFramesUrgent : kColdFrames;
+      !slots && (force || left < reserve / 2 || (low && banjo::renut_gpu::MemoryCritical())) ? kColdFramesUrgent
+                                                                                              : kColdFrames;
   const bool keep_gpu_written = banjo::renut_gpu::KeepGpuWritten();
   std::vector<u32> cold;
   for (const auto &[va, t] : g_textures) {
@@ -2260,6 +2355,22 @@ void AdvanceTextureFrameLocked() {
       EvictColdTexturesLocked(reserve);
     }
   }
+}
+
+// Port 506 (dmc_upload_ring_reclaim): an upload chunk could not be made: cold, parked and pooled textures released
+// whatever the budget says, then deko3d's empty image chunks and the region's free top given back, so the next try finds
+// room.
+void ReclaimUploadMemoryLocked() {
+  static uint32_t logged = 0;
+  if (logged < 8 || (logged & (logged - 1)) == 0)
+    RGPU_WARN("Upload ring: an upload chunk could not be made: textures released and GPU memory given back "
+              "(dmc_upload_ring_reclaim; {} so far)", logged + 1);
+  ++logged;
+  EvictColdTexturesLocked(banjo::renut_gpu::TextureReserveBytes(), true);
+#if defined(PLUME_DEKO3D)
+  plume::Deko3DReleaseEmptyImageChunks();
+  plume::Deko3DRegionGiveBack();
+#endif
 }
 
 void ReleaseHostTexturesInMemoryLocked(u32 physical, u32 size) {
@@ -2575,6 +2686,12 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       if (handed != UINT32_MAX)
         binding.slot = handed;
     }
+    if (resolved->stacked) {  // ssasr-nx (2026-12-01, ssasr_cascade_layers): its slices in the cascades' array
+      const uint32_t layered = CascadeLayersSlotLocked(
+          *resolved, SwizzleMapping(swizzle, resolved->view_swap_red_blue, resolved->host_format), fx);
+      if (layered != UINT32_MAX)
+        binding.slot = layered;
+    }
     binding.stacked = resolved->stacked;
     binding.scale = resolved->scale;
     binding.lod_scale = resolved->extra_levels ? resolved->scale : RenderScale{};
@@ -2802,6 +2919,12 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       binding.slot = handed;
       binding.hw_srgb = false;
     }
+  }
+  if (t.stacked) {  // ssasr-nx (2026-12-01, ssasr_cascade_layers): its slices in the cascades' array
+    const uint32_t layered =
+        CascadeLayersSlotLocked(t, SwizzleMapping(swizzle, t.view_swap_red_blue, t.host_format), fx);
+    if (layered != UINT32_MAX)
+      binding.slot = layered;
   }
   binding.stacked = t.stacked;
   binding.scale = t.scale;
@@ -3293,6 +3416,7 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
     // sasrt-nx (2026-11-11, port 75; its formats batch, row 38: renut_float32_point_filter): the format is not in the
     // words
     bool f32_point = false;
+    uint64_t ratio = 0;  // port 482: lod_scale's ratio when sd_renut_scale_ratio_keys is on, else 0
     uint32_t slot = 0;
   };
   static Memo memo[256];
@@ -3300,15 +3424,17 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale) {
   const u32 words[4] = {fetch.dword[0], fetch.dword[3], fetch.dword[4], fetch.dword[5]};
   // sasrt-nx (2026-11-11, port 75; its formats batch, row 38)
   const bool f32_point = banjo::renut_gpu::Float32PointFilterOn() && IsFloat32TextureFormat(fetch.Format());
+  const uint64_t ratio = ScaleRatioKeysOn() ? lod_scale.Ratio() : 0;  // port 482
   Memo &entry = memo[(words[0] * 0x9E3779B1u ^ words[1] * 0x85EBCA6Bu ^ words[2] * 0xC2B2AE35u ^
                       words[3] ^ lod_scale.code * 0x27D4EB2Fu ^ (f32_point ? 0x5BD1E995u : 0u)) >> 24];
   if (entry.valid && entry.lod_scale == lod_scale && entry.min_anisotropy == min_anisotropy &&
-      entry.f32_point == f32_point && std::memcmp(entry.words, words, sizeof(words)) == 0)
+      entry.f32_point == f32_point && entry.ratio == ratio && std::memcmp(entry.words, words, sizeof(words)) == 0)
     return entry.slot;
   const uint32_t slot = SamplerSlotUncached(fetch, lod_scale);
   entry.valid = true;
   std::memcpy(entry.words, words, sizeof(words));
   entry.lod_scale = lod_scale;
+  entry.ratio = ratio;  // port 482
   entry.min_anisotropy = min_anisotropy;
   entry.f32_point = f32_point;  // sasrt-nx (2026-11-11, port 75; its formats batch, row 38)
   entry.slot = slot;
@@ -3432,9 +3558,26 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
                  uint64_t(fetch.MaxMipLevel()) << 28 | uint64_t(fetch.MipFilter()) << 32 |
                  uint64_t(uint32_t(fetch.LodBias()) & 0x3FF) << 34 | uint64_t(desc.borderColor) << 44 |
                  uint64_t(lod_scale.code) << 48;
-  auto it = g_samplers.find(key);
-  if (it != g_samplers.end())
-    return it->second;
+  // Port 482 (sd_renut_scale_ratio_keys): a scaled LOD's sampler by its ratio as well (see g_scaled_samplers).
+  const uint64_t scaled_ratio = (ScaleRatioKeysOn() && lod_scale.Factor() > 1.0f) ? lod_scale.Ratio() : 0;
+  if (scaled_ratio) {
+    auto found = g_scaled_samplers.find(ScaledSamplerKey{key, scaled_ratio});
+    if (found != g_scaled_samplers.end())
+      return found->second;
+  } else {
+    auto it = g_samplers.find(key);
+    if (it != g_samplers.end())
+      return it->second;
+  }
+  // Port 482: no slot for this ratio: this key's sampler made at another ratio, as the code alone gave, if there is one.
+  auto made_at_another_ratio = [&](uint32_t otherwise) {
+    if (scaled_ratio) {
+      auto any = g_scaled_any.find(key);
+      if (any != g_scaled_any.end())
+        return any->second;
+    }
+    return otherwise;
+  };
 
   auto &s = State();
   // vivapinata-nx (2026-11-03): a family of kSamplerVariants consecutive slots: the fetch constant's sampler, then the same with
@@ -3453,11 +3596,11 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
       RGPU_WARN("Sampler table full; falling back to linear clamp");
       logged = true;
     }
-    return kLinearClampSamplerSlot;
+    return made_at_another_ratio(kLinearClampSamplerSlot);  // port 482
   }
   auto sampler = s.device->createSampler(desc);
   if (!sampler)
-    return kLinearClampSamplerSlot;
+    return made_at_another_ratio(kLinearClampSamplerSlot);  // port 482
   s.sampler_slot_used[slot] = true;
   s.sampler_set->setSampler(slot, sampler.get());
   for (uint32_t v = 1; v < kSamplerVariants; ++v) {
@@ -3478,7 +3621,19 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale) {
       g_sampler_objects.push_back(std::move(variant));
   }
   g_sampler_objects.push_back(std::move(sampler));
-  g_samplers.emplace(key, slot);
+  if (scaled_ratio) {  // port 482
+    g_scaled_samplers.emplace(ScaledSamplerKey{key, scaled_ratio}, slot);
+    const bool first_of_key = g_scaled_any.emplace(key, slot).second;
+    static uint32_t remade = 0;
+    if (!first_of_key && (remade < 4 || (remade & (remade - 1)) == 0))
+      RGPU_INFO("[renut] sd_renut_scale_ratio_keys: a resolve destination's sampler made again for code {} at {}/{} "
+                "({} so far; the code alone would have reused one made at another ratio)",
+                lod_scale.code, uint32_t(scaled_ratio >> 32), uint32_t(scaled_ratio), remade + 1);
+    if (!first_of_key)
+      ++remade;
+  } else {
+    g_samplers.emplace(key, slot);
+  }
   return slot;
 }
 

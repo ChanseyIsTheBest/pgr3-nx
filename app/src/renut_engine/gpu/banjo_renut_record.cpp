@@ -149,6 +149,7 @@ enum Op : uint16_t {
   kStageCall,  // banjo-nx (2026-11-21, item 5): StageCall
   kD3PushUniformRaw,  // banjo-nx (2026-11-21, item 3): detail::PushUniformRawBegin
   kD3InvalidateZcull,  // port 426 (Theft4-NX U32): the depth restore's Zcull drop (its U31 crashed calling plume on the proxy)
+  kD3BindComputeImage,  // ssasr-nx (2026-12-01, the compute scan-out): plume::Deko3DBindComputeImage
   kOpCount
 };
 
@@ -640,6 +641,12 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
     case kD3BindStorage: {
       const BindBufHead &b = At<BindBufHead>(p);
       plume::Deko3DBindStorage(cmd, b.slot, b.address, b.size);
+      break;
+    }
+    case kD3BindComputeImage: {  // ssasr-nx (2026-12-01): the binding, the set (as its address) and the slot
+      const BindBufHead &b = At<BindBufHead>(p);
+      plume::Deko3DBindComputeImage(cmd, b.slot,
+                                    reinterpret_cast<const plume::RenderDescriptorSet *>(uintptr_t(b.address)), b.size);
       break;
     }
     case kD3SetSharedWords: {
@@ -1281,6 +1288,9 @@ void PushUniform(uint64_t address, uint32_t uboSize, uint32_t offset, const void
 }
 void BindUniform(uint32_t slot, uint64_t address, uint32_t size) { g_recorder.D3BindBuf(kD3BindUniform, slot, address, size); }
 void BindStorage(uint32_t slot, uint64_t address, uint32_t size) { g_recorder.D3BindBuf(kD3BindStorage, slot, address, size); }
+void BindComputeImage(uint32_t binding, const plume::RenderDescriptorSet *set, uint32_t descriptorIndex) {
+  g_recorder.D3BindBuf(kD3BindComputeImage, binding, uint64_t(uintptr_t(set)), descriptorIndex);  // ssasr-nx (2026-12-01)
+}
 void SetSharedWords(const void *cpu, uint32_t size) { g_recorder.D3SetSharedWords(cpu, size); }
 void SharedLinesWritten(uint32_t lines) { g_recorder.D3Word(kD3SharedLines, lines); }
 void BindFragmentTextures(uint32_t first, const uint32_t *slots, uint32_t count) {

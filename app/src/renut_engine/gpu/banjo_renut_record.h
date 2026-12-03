@@ -78,6 +78,7 @@ namespace detail {
 void PushUniform(uint64_t address, uint32_t uboSize, uint32_t offset, const void *data, uint32_t size);
 void BindUniform(uint32_t slot, uint64_t address, uint32_t size);
 void BindStorage(uint32_t slot, uint64_t address, uint32_t size);
+void BindComputeImage(uint32_t binding, const plume::RenderDescriptorSet *set, uint32_t descriptorIndex);  // ssasr-nx
 void SetSharedWords(const void *cpu, uint32_t size);
 void SharedLinesWritten(uint32_t lines);
 void BindFragmentTextures(uint32_t first, const uint32_t *slots, uint32_t count);
@@ -122,6 +123,15 @@ inline bool BindStorage(plume::RenderCommandList *cmd, uint32_t slot, uint64_t a
     return true;
   }
   return plume::Deko3DBindStorage(cmd, slot, address, size);
+}
+// ssasr-nx (2026-12-01, the compute scan-out): plume::Deko3DBindComputeImage, recorded on the proxy (a cast of the proxy
+// to plume's list wrote into the recorder: the first console runs' crashes).
+inline void BindComputeImage(plume::RenderCommandList *cmd, uint32_t binding, const plume::RenderDescriptorSet *set,
+                             uint32_t descriptorIndex) {
+  if (cmd == g_proxy)
+    detail::BindComputeImage(binding, set, descriptorIndex);
+  else
+    plume::Deko3DBindComputeImage(cmd, binding, set, descriptorIndex);
 }
 inline bool SetSharedWords(plume::RenderCommandList *cmd, const void *cpu, uint32_t size) {
   if (cmd == g_proxy) {

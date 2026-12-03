@@ -17,6 +17,7 @@
 #include <string>
 
 #include <cstdint>
+#include <memory>  // sasrt-nx (2026-12-02): SasrtKickCopies
 #include <vector>
 
 #include <rex/types.h>
@@ -73,6 +74,14 @@ void PrefetchNextDrawGeometry(const DrawCall &call, const u8 *device_state);
 // pgr3-nx (2026-12-02, #148): the mesh object slot of 'call' drawn from 'device_state' with the fast path's kept shaders
 // and declaration, its first 'bytes' prefetched (#121's computation; the fast path's own draw when they are its).
 void PrefetchMeshSlot(const DrawCall &call, const u8 *device_state, u32 bytes);
+// sasrt-nx (2026-12-02, sasrt_renut_kick_stream_copies; draw.cpp): the dynamic vertex streams copied at the kick for
+// frames ahead. Game thread: SasrtNoteKickStreams at a draw's capture, SasrtTakeKickCopies at QueueKickFlush; render
+// thread: SasrtSetKickCopies around the kick's flush, SasrtKickCopiesFrame once a frame.
+struct SasrtKickCopies;
+void SasrtNoteKickStreams(const u8 *device_bytes);
+std::shared_ptr<SasrtKickCopies> SasrtTakeKickCopies();
+void SasrtSetKickCopies(std::shared_ptr<SasrtKickCopies> copies);
+void SasrtKickCopiesFrame();
 
 // banjo-nx (2026-10-27, the user's "export checks first", record-time translation): a texture fetch slot's guest
 // extent (TextureGuestExtent: the base level's pages and bytes, the mip chain's), worked out by the recording threads

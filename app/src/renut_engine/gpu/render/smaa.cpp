@@ -39,6 +39,7 @@
 #include <vector>
 
 #include <plume_render_interface.h>
+#include <rex/cvar.h>
 #include <rex/filesystem.h>
 
 #include "renut_engine/gpu/backend/backend.h"
@@ -54,6 +55,8 @@
 
 #include "host_shaders/smaa_blend_ps.spirv.h"
 #include "host_shaders/smaa_edge_ps.spirv.h"
+#include "host_shaders/smaa_edge_quad_ps.spirv.h"
+#include "host_shaders/smaa_edge_quad_verify_ps.spirv.h"
 #include "host_shaders/smaa_edge_ref_ps.spirv.h"
 #include "host_shaders/smaa_vs.spirv.h"
 #include "host_shaders/smaa_weights_high_ps.spirv.h"
@@ -61,6 +64,8 @@
 #if defined(PLUME_DEKO3D)
 #include "host_shaders/smaa_blend_ps.deko3d.h"
 #include "host_shaders/smaa_edge_ps.deko3d.h"
+#include "host_shaders/smaa_edge_quad_ps.deko3d.h"
+#include "host_shaders/smaa_edge_quad_verify_ps.deko3d.h"
 #include "host_shaders/smaa_edge_ref_ps.deko3d.h"
 #include "host_shaders/smaa_vs.deko3d.h"
 #include "host_shaders/smaa_weights_high_ps.deko3d.h"
@@ -69,11 +74,27 @@
 #if defined(_WIN32)
 #include "host_shaders/smaa_blend_ps.dxil.h"
 #include "host_shaders/smaa_edge_ps.dxil.h"
+#include "host_shaders/smaa_edge_quad_ps.dxil.h"
+#include "host_shaders/smaa_edge_quad_verify_ps.dxil.h"
 #include "host_shaders/smaa_edge_ref_ps.dxil.h"
 #include "host_shaders/smaa_vs.dxil.h"
 #include "host_shaders/smaa_weights_high_ps.dxil.h"
 #include "host_shaders/smaa_weights_ps.dxil.h"
 #endif
+
+// sasrt-nx (2026-12-03, the GPU round off Ocean View): the edge pass with four samples a pixel (smaa_edge_quad_ps.hlsl).
+// ON from 2026-12-03 10:30: console run c1203_sf_smaaquad4 (Snaking Skies), 16 comparisons, 0 pixels differ from SMAA
+// itself (up to 49,582 changed by it); the edge pass 0.93-0.99 -> 0.78-0.87 ms a frame.
+REXCVAR_DEFINE_BOOL(sasrt_gpu_smaa_quad_edges, true, "SASRT/GPU",
+                    "SMAA's edge pass reads four texels a pixel instead of five: the step to the horizontal neighbour in the "
+                    "pixel's own 2x2 quad comes from the fine derivative of the luma (the same subtraction, bit for bit "
+                    "on the console's GPU). The same edges, copy and mask; banjo_renut_diag_smaa_compare_s checks it")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(sasrt_gpu_smaa_quad_verify, false, "SASRT/Diagnostics",
+                    "Diagnostic: SMAA's edges as before (five samples), and a pixel whose in-quad step from the fine "
+                    "derivatives differs from the fetched one drawn red (horizontal) or green (vertical); with "
+                    "banjo_renut_diag_smaa_compare_s they are counted and captured")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace renut::gpu {
 namespace {
@@ -113,6 +134,10 @@ struct Smaa {
   bool failed = false;  // a shader or pipeline could not be made: SMAA stays off
   uint64_t retry_frame = 0;  // sasrt-nx (2026-11-09 night; port 58): its textures could not be made: tried again then
   std::unique_ptr<plume::RenderShader> vs, edge_ps, weights_ps[2], blend_ps;
+  // Port 519: edge_ps is the four-sample pass (or its diagnostic); edge_ps_plain the five-sample one, made only when a
+  // pipeline of edge_ps could not be (edge_ps stays alive for the pipelines made from it).
+  bool edge_quad = false;
+  std::unique_ptr<plume::RenderShader> edge_ps_plain;
   std::unique_ptr<plume::RenderPipeline> weights_pipeline[2];
   PipelineMap edge_pipelines, blend_pipelines;
   PassTexture area, search;
@@ -213,7 +238,19 @@ std::unique_ptr<plume::RenderPipeline> MakePipeline(VideoState &s, plume::Render
 bool MakeShaders(VideoState &s) {
   Smaa &m = g_smaa;
   m.vs = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_vs), "smaa_vs");
-  m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_ps), "smaa_edge_ps");
+  // sasrt-nx (2026-12-03, sasrt_gpu_smaa_quad_edges): the four-sample edge pass, the same outputs (or its diagnostic).
+  // Port 519: when it cannot be made, the five-sample pass as before (logged), not SMAA off.
+  const bool verify = REXCVAR_GET(sasrt_gpu_smaa_quad_verify), quad = REXCVAR_GET(sasrt_gpu_smaa_quad_edges);
+  if (verify)
+    m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_quad_verify_ps), "smaa_edge_quad_verify_ps");
+  else if (quad)
+    m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_quad_ps), "smaa_edge_quad_ps");
+  m.edge_quad = m.edge_ps != nullptr;
+  if ((verify || quad) && !m.edge_ps)
+    RGPU_WARN("[smaa] {} could not be made: the five-sample edge pass instead",
+              verify ? "smaa_edge_quad_verify_ps" : "smaa_edge_quad_ps");
+  if (!m.edge_ps)
+    m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_ps), "smaa_edge_ps");
   m.weights_ps[0] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_weights_ps), "smaa_weights_ps");
   m.weights_ps[1] = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_weights_high_ps), "smaa_weights_high_ps");
   m.blend_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_blend_ps), "smaa_blend_ps");
@@ -379,6 +416,16 @@ bool Prepare(VideoState &s, HostSurface *surface, uint32_t width, uint32_t heigh
     const plume::RenderFormat edge_formats[] = {kEdgesFormat, surface->format};
     m.edge_pipelines[key] =
         MakePipeline(s, m.edge_ps.get(), edge_formats, 2, false, DepthUse::WriteAlways, "renut SMAA edges");
+    // Port 519: a four-sample edge pipeline that could not be made: the five-sample one for this format (logged).
+    if (!m.edge_pipelines[key] && m.edge_quad) {
+      if (!m.edge_ps_plain)
+        m.edge_ps_plain = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_ps), "smaa_edge_ps");
+      if (m.edge_ps_plain) {
+        RGPU_WARN("[smaa] the four-sample edge pipeline could not be made (format {}): the five-sample one", key);
+        m.edge_pipelines[key] =
+            MakePipeline(s, m.edge_ps_plain.get(), edge_formats, 2, false, DepthUse::WriteAlways, "renut SMAA edges");
+      }
+    }
     m.blend_pipelines[key] =
         MakePipeline(s, m.blend_ps.get(), &surface->format, 1, true, DepthUse::TestLess, "renut SMAA blend");
     if (!m.edge_pipelines[key] || !m.blend_pipelines[key])
@@ -563,28 +610,39 @@ void WriteCompare(uint64_t frame) {
 }  // namespace
 
 bool SmaaAfterPs(uint64_t ps_hash) {
-  return banjo::renut_gpu::SmaaOn() && !g_smaa.failed && CompositePs(ps_hash);
+  return banjo::renut_gpu::SmaaOn() && !g_smaa.failed && (CompositePs(ps_hash) || SmaaOnlyCompositePs(ps_hash));
 }
 
+namespace {
+std::vector<uint64_t> HashList(const std::string &text) {
+  std::vector<uint64_t> v;
+  size_t at = 0;
+  while (at < text.size()) {
+    size_t end = text.find(',', at);
+    if (end == std::string::npos)
+      end = text.size();
+    const std::string item = text.substr(at, end - at);
+    if (item.find_first_not_of(" \t") != std::string::npos)
+      v.push_back(std::stoull(item, nullptr, 16));
+    at = end + 1;
+  }
+  return v;
+}
+}  // namespace
+
 bool CompositePs(uint64_t ps_hash) {
-  static const std::vector<uint64_t> list = [] {
-    std::vector<uint64_t> v;
-    const std::string text = banjo::renut_gpu::SmaaAfterPsList();
-    size_t at = 0;
-    while (at < text.size()) {
-      size_t end = text.find(',', at);
-      if (end == std::string::npos)
-        end = text.size();
-      const std::string item = text.substr(at, end - at);
-      if (!item.empty())
-        v.push_back(std::stoull(item, nullptr, 16));
-      at = end + 1;
-    }
-    return v;
-  }();
+  static const std::vector<uint64_t> list = HashList(banjo::renut_gpu::SmaaAfterPsList());
   for (const uint64_t h : list)
     if (h == ps_hash)
       return true;
+  return false;
+}
+
+bool SmaaOnlyCompositePs(uint64_t ps_hash) {
+  static const std::vector<uint64_t> list = HashList(banjo::renut_gpu::SmaaAlsoAfterPsList());
+  for (const uint64_t h : list)
+    if (h == ps_hash)
+      return !CompositePs(ps_hash);
   return false;
 }
 

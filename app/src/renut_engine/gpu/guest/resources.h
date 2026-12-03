@@ -106,6 +106,9 @@ struct ShaderRecord {
     bool exports = false;
     bool bound_fetches = false;
     bool composite = false;  // banjo-nx (2026-10-23, batch 6): a pixel shader of the frame's final composite (CompositePs)
+    // ssasr-nx (2026-12-01): or of a composite SMAA alone follows (SmaaOnlyCompositePs, the menus'); 'composite' is set
+    // for these too (the draws the hooks follow stay off the fast paths), and only the gameplay ones scale the HUD.
+    bool smaa_only = false;
     bool skin_once = false;  // banjo-nx (2026-10-27): a vertex shader of banjo_deko3d_skin_once's (IsSkinOnceVs)
     bool known = false;
     bool has_literals = false;  // banjo-nx (2026-10-27): the cache entry's literalCount != 0 (known summaries)
