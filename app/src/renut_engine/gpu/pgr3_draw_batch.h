@@ -54,6 +54,9 @@ enum Item : uint32_t {
   kRingReleaseBatched,    // #168 (A/B 443): the ring's slots freed eight at a time after one fence (pgr3_ring_release_batched)
   kHeaderHistory,         // #172 (A/B 444): the texture headers two draws on, from the last frame's order, prefetched (pgr3_header_history_prefetch)
   kStreamZva,             // #173 (A/B 445): the command stream's next lines taken as zeros (DC ZVA) before they are written (pgr3_stream_zva)
+  // pgr3-nx (2026-12-03, the shader round's items 47 and 48; NOT pixel-identical, both off by default):
+  kCubeHalf,              // A/B 446: the reflection cube's faces drawn by halves, 3 an update by turns (pgr3_cube_half_rate)
+  kMblurHalf,             // A/B 447: the motion blur with 5 of its 10 taps, constant 1420 (pgr3_mblur_half_taps)
   kItemCount
 };
 // The port's own A/B numbers (256-511; 401 is pgr3_resolve_layer_draw's): 410 + the item.

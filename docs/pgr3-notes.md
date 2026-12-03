@@ -602,7 +602,7 @@ the car drives through the race and the city streams in, scraping and backing of
 straight, the Bridgestone bridge, the start line, the au shop street at 800 s). The first try (con79: the accelerator
 held throughout) pinned the car against the first turn's barrier at 0 mph from ~300 s and was stopped; its stream (5)
 was not used. con80's stream (`banjo_pgo_6.stream`, 1,140 s: the menus, the grid, ~15 min of driving) alone was
-merged into `pgo-inplace/` (495 files; the profile before it is kept in out/pgo-inplace.prev_20261202 and in git's
+merged into `pgo-inplace/` (495 files; the profile before it is in git's
 history), and `tools/build_switch_release.bat` built the released form from it (app/out/switch-pgo-use; no profile
 mismatch in its log; out/elf/renut_pgo2_use.*).
 
@@ -620,8 +620,8 @@ for the 4 s lines): in the 82 driving halves the render thread 17.3 ms a frame o
 one Playtime street race in each of the other four cities (`tools/make_pgo_train_toml.py --city`, 600 s of driving
 each; con83 Las Vegas, con84 New York, con85 London, con86 the Nurburgring, its 3D at 720 lines, below): in Las Vegas
 and New York the scripted car finished its lap (the race results by 800 s). Their streams 7-10 and Tokyo's 6 merged
-together (`pgo_merge.py --all`: summary runs = 5) into `pgo-inplace/` (the Tokyo-only profile kept in
-out/pgo-inplace.tokyo_only_20261203 and in commit 9fbad5d4), and the release built clean from it (ninja does not
+together (`pgo_merge.py --all`: summary runs = 5) into `pgo-inplace/` (the Tokyo-only profile is in
+commit 9fbad5d4), and the release built clean from it (ninja does not
 track the .gcda files).
 
 ### The 3D at 720 lines (2026-12-03)
@@ -1012,3 +1012,43 @@ grid before the throttle, 170-240 s, is the comparable stretch):
   shipped only); 64 run-time compiles were left in con97 and con98.
 
 The card is back to renut_pgo6_use.nro, its cache and the player's pgr3.toml; the test files are renamed beside them.
+
+**All 50, where each stands** (the user: "fully finishing all your shader work all 50 of the ideas"; the table's
+repeats, 31-43, are the first 25 again in other words and share their rows):
+
+| # | Idea | Where it stands |
+|---|---|---|
+| 1 | nan7e3 | in (exact, -4.2 % pixel) |
+| 2 | selarm | in (exact) |
+| 3 | negabs | in (exact; 8 shaders excluded) |
+| 4 | SelectArms (uam) | in (exact) |
+| 5, 6 | phi guard, if-sink (uam) | not done: the motion blur's taps already sit in its branch; what follows the join (the 10-term sum) is the part a sink would skip, and only for the pixels the blur leaves (alpha < 1; how many is not measured) |
+| 7, 9' | constant selects, also from moved immediates (uam) | in (exact) |
+| 8 | dead branches of the bound-fetch vertex shaders | in, as switchif and dowhile2 (exact) |
+| 10' | the alpha test folded at "always" | nothing to do: DK_ALPHA_FUNC is a constant, uam folds it |
+| 11 | range clamps | none found |
+| 12 | early alpha discard (uam earlyDiscards, off-flag 134217728) | exact, moves nothing in the hot shaders |
+| 13, 31 | perspective-free full-screen interpolation | dropped: the shared vertex shader's w comes from its data |
+| 14, 32 | level-0 taps | not done: needs each draw's sampler state (levels, filters, anisotropy) in the pipeline key |
+| 15 | blur tap order | not done |
+| 16, 42 | the game's flag constants as specialisation | not done: per-draw variants of the world and reflection shaders, a compile and pipeline cost not shown to pay |
+| 17 | lookup-texture conversion constants (slots 8-15) | in from the base (ssasr_gpu_fetch_conversion_hi, constants 1300 + r) |
+| 18, 40 | the GLSL passes on vertex shaders | no change |
+| 19, 41 | the base's vfetch constants on PGR3's bound fetches | in, as vfetchpgr3 |
+| 20, 33 | early depth for 9FB36BC1 | dropped |
+| 21, 35 | cheaper resolve copy | already a drawn texel copy (banjo_deko3d_draw_resolves); not done |
+| 22, 37 | depth resolve as a view | not for PGR3: its depth resolves are read as float (sasrt_gpu_depth_resolve_float_ps) |
+| 23, 38 | UI upscale fused into present | not possible: the HUD is drawn on the upscaled image |
+| 24, 39 | overlay pass skipped | not done: "present and overlays" is the scan-out |
+| 25, 43 | 99 % predicted cache | in |
+| 26 | merged duplicate fetches | none |
+| 27, 28 | fetch-early and list scheduling (uam) | not done |
+| 29 | indirect constant loads made direct | not done |
+| 30 | bone index clamps | dropped: not exact without a proven range |
+| 34 | clear skip | not done |
+| 36 | resolve of an unchanged source skipped | in from the base (banjo_renut_resolve_skip): 0 in the race, every source changed |
+| 44-46 | shadow map 512, reflection faces 256, bloom 341x200 | `pgr3_xbox_size_aux` (+1 +2 +4): 7, on in app/pgr3_switch_defaults.toml (the user: "I want it on by default"); NOT pixel-identical |
+| 47 | reflection cube 3 faces an update | `pgr3_cube_half_rate` (A/B 446), off; NOT pixel-identical |
+| 48 | motion blur 5 taps of 10 | `pgr3_mblur_half_taps` (A/B 447; constant 1420, pass mbhalf: 1651 -> 1006 instructions, 12 -> 7 fetches), off; NOT pixel-identical |
+| 49 | motion blur at half resolution | not done (48 instead) |
+| 50 | each A/B half's GPU passes | in from the base ("GPU profile by A/B half") |

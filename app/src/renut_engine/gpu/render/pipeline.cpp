@@ -663,6 +663,11 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // (key.reserved bit 2: the off half of the in-run A/B, banjo_renut_ab_target 17.)
   if (banjo::renut_gpu::SkinOnceOn() && !(key.reserved & 4u))
     spec[spec_count++] = plume::RenderSpecConstant(913, 1);
+  // pgr3-nx (2026-12-03, pgr3_mblur_half_taps): constant 1420, which only the motion blur's pixel shader declares.
+  // (render/draw.cpp SasrtSpecWordsOf: sasrt_words[35] bit 8, that shader's draws while the switch is on and not in
+  // its A/B's off half, 447.)
+  if (key.pixel_shader && (key.sasrt_words[35] & 0x100u))
+    spec[spec_count++] = plume::RenderSpecConstant(1420, 1);
   // dishonored-nx (2026-10-31, dishonored_renut_clamp_7e3; port 106): the colour targets that are 7e3 ones with bias 0
   // (sasrt_words[7] bits 28-31, render/draw.cpp SasrtSpecWordsOf): their outputs clamped to the 7e3 range (constant 990,
   // a mask of targets, 0 by default in the GLSL; tools/deko3d_glsl_opt.py clamp7e3).

@@ -6151,9 +6151,88 @@ static unsigned constSelects(Function *fn)
    return folded;
 }
 
+// pgr3-nx (2026-12-03): the alpha test's discard (a predicated OP_DISCARD) moved up to just after its predicate is
+// made, in its block, so a pixel it kills skips the arithmetic between (the 3D shaders compute the alpha early and test
+// it after the colour). Only when nothing it would cross, and nothing after it to the program's end, is a texture,
+// derivative, interpolation, memory, export or flow instruction: a killed pixel's later values feed only its own
+// discarded output (a quad's neighbours read none of them), so every written pixel is the same. Banjo flag 134217728
+// turns it off.
+static unsigned earlyDiscards(Function *fn)
+{
+   unsigned moved = 0;
+   std::vector<BasicBlock *> bbs;
+   for (ArrayList::Iterator bi = fn->allBBlocks.iterator(); !bi.end(); bi.next())
+      bbs.push_back(BasicBlock::get(reinterpret_cast<Graph::Node *>(bi.get())));
+   auto unsafe = [](const Instruction *i) {
+      if (i->asTex() || i->asFlow())
+         return true;
+      switch (i->op) {
+      case OP_QUADOP: case OP_QUADON: case OP_QUADPOP: case OP_DFDX: case OP_DFDY: case OP_LINTERP: case OP_PINTERP:
+      case OP_LOAD: case OP_STORE: case OP_EXPORT: case OP_VFETCH: case OP_PFETCH: case OP_EMIT: case OP_RESTART:
+      case OP_ATOM: case OP_SUSTB: case OP_SUSTP: case OP_SULDB: case OP_SULDP: case OP_SUREDB: case OP_SUREDP:
+      case OP_RDSV: case OP_WRSV: case OP_SHFL: case OP_VOTE: case OP_BAR: case OP_MEMBAR: case OP_DISCARD:
+         return true;
+      default:
+         return false;
+      }
+   };
+   // Nothing after (in any block after this one in the function's order) may read a neighbour or have an effect.
+   for (size_t b = 0; b < bbs.size(); ++b) {
+      for (Instruction *i = bbs[b]->getEntry(); i; i = i->next) {
+         if (i->op != OP_DISCARD || i->predSrc < 0)
+            continue;
+         Value *p = i->getPredicate();
+         Instruction *def = p ? p->getUniqueInsn() : NULL;
+         if (!def || def->bb != i->bb)
+            continue;
+         bool ok = true;
+         for (Instruction *j = i->next; j && ok; j = j->next)
+            if (unsafe(j) && j->op != OP_DISCARD)
+               ok = false;
+         // the blocks reachable from this one (its successors, theirs, ...)
+         std::vector<BasicBlock *> work;
+         std::unordered_set<BasicBlock *> seen;
+         for (Graph::EdgeIterator ei = i->bb->cfg.outgoing(); !ei.end(); ei.next())
+            work.push_back(BasicBlock::get(ei.getNode()));
+         while (!work.empty() && ok) {
+            BasicBlock *nb = work.back();
+            work.pop_back();
+            if (!nb || nb == i->bb || !seen.insert(nb).second)
+               continue;
+            for (Instruction *j = nb->getEntry(); j && ok; j = j->next)
+               if (unsafe(j) && j->op != OP_DISCARD && j->op != OP_BRA && j->op != OP_JOIN && j->op != OP_JOINAT &&
+                   j->op != OP_EXIT)
+                  ok = false;
+            for (Graph::EdgeIterator ei = nb->cfg.outgoing(); !ei.end(); ei.next())
+               work.push_back(BasicBlock::get(ei.getNode()));
+         }
+         if (!ok)
+            continue;
+         Instruction *after = def;  // the discard goes right after the predicate's definition
+         bool cross_ok = true;
+         unsigned crossed = 0;
+         for (Instruction *j = def->next; j && j != i; j = j->next, ++crossed)
+            if (unsafe(j) || j->op == OP_PHI)
+               cross_ok = false;
+         if (!cross_ok || crossed == 0)
+            continue;
+         Instruction *next_i = i->next;
+         i->bb->remove(i);
+         after->bb->insertAfter(after, i);
+         ++moved;
+         i = next_i ? next_i->prev : NULL;
+         if (!i)
+            break;
+      }
+   }
+   return moved;
+}
+
 bool
 SelectArms::visit(Function *fn)
 {
+   if (!(banjoFlags & 134217728))
+      folded += earlyDiscards(fn);
    if (!(banjoFlags & 67108864))
       folded += constSelects(fn);
    std::vector<Instruction *> all;

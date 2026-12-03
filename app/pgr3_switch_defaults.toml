@@ -214,6 +214,10 @@ banjo_renut_game_3d_height = 600
 # here (+0.04 ms) and cost the render thread 1.5 ms a frame at PGR3's ~2,900 draws: off. The base's shader-cost batch 1
 # (306-315, GPU -3.6 ms) and the texel-step items (330-333, GPU -3.0 ms with 334) stay on.
 ssasr_gpu_preshader = false
+# pgr3-nx (2026-12-03, the shader round's items 44-46; the user: "I want it on by default"): the shadow map (512), the
+# reflection cube's faces (256) and the bloom's first target (341x200) at the Xbox 360's own sizes instead of the 3D's
+# x1.2 (render/graphics_options.cpp SurfaceRenderScale). Not pixel-identical: those three as sharp as on the 360.
+pgr3_xbox_size_aux = 7
 banjo_renut_render_height_handheld = 720
 banjo_renut_render_height_docked = 1080
 banjo_renut_display_height_docked = 1080

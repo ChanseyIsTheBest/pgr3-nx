@@ -225,6 +225,17 @@ REXCVAR_DEFINE_BOOL(pgr3_stream_zva, false, "PGR3/Renderer",
                     "reading in their old bytes (a chunk is the one the stage on core 3 freed last). Only lines past "
                     "every byte written. false: the stores read each line in, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// pgr3-nx (2026-12-03, the shader round's items 47 and 48; NOT pixel-identical, off by default).
+REXCVAR_DEFINE_BOOL(pgr3_cube_half_rate, false, "PGR3/Renderer",
+                    "PGR3 (A/B 446): the reflection cube's faces drawn by halves, each update 3 of the 6 by turns, the "
+                    "others keeping the last update's image (render/draw.cpp; not pixel-identical: a face's reflection "
+                    "is one update older half the time; about half the cube's 3.8 ms of GPU and its 500 draws)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(pgr3_mblur_half_taps, false, "PGR3/Renderer",
+                    "PGR3 (A/B 447): the motion blur (ps_8E42C2E76F489581) takes 5 of its 10 taps, both directions and "
+                    "every step once (constant 1420, tools/deko3d_glsl_opt.py mbhalf; not pixel-identical: a coarser "
+                    "blur; 1651 -> 1006 instructions, 12 -> 7 fetches)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(pgr3_draw_census, false, "PGR3/Debug",
                     "The per-draw batch's census (gpu/pgr3_draw_batch.h): how many fast draws change no device field "
                     "(#44), could be merged with the draw before (#26), and the kicks and stage priority changes; one "
@@ -278,6 +289,8 @@ void LatchSwitches() {
     s.on[kRingReleaseBatched] = REXCVAR_GET(pgr3_ring_release_batched);
     s.on[kHeaderHistory] = REXCVAR_GET(pgr3_header_history_prefetch);
     s.on[kStreamZva] = REXCVAR_GET(pgr3_stream_zva);
+    s.on[kCubeHalf] = REXCVAR_GET(pgr3_cube_half_rate);
+    s.on[kMblurHalf] = REXCVAR_GET(pgr3_mblur_half_taps);
     s.census = REXCVAR_GET(pgr3_draw_census);
     s.fast_slot_prefetch = REXCVAR_GET(pgr3_fast_slot_prefetch);
     g_switches = s;
@@ -323,6 +336,8 @@ const char *AbName(int target) {
   case kRingReleaseBatched: return "the ring's slots freed eight at a time after one fence (pgr3_ring_release_batched, #168)";
   case kHeaderHistory: return "the texture headers two draws on, from the last frame's order, prefetched to the L2 (pgr3_header_history_prefetch, #172)";
   case kStreamZva: return "the command stream's next lines taken as zeros (DC ZVA) before they are written (pgr3_stream_zva, #173)";
+  case kCubeHalf: return "the reflection cube's faces drawn by halves, 3 an update (pgr3_cube_half_rate, not exact)";
+  case kMblurHalf: return "the motion blur with 5 of its 10 taps (pgr3_mblur_half_taps, not exact)";
   default: return nullptr;
   }
 }

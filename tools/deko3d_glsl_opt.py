@@ -4647,6 +4647,41 @@ def pass_nan7e3(text):
     return text.replace(old, '    // pgr3 nan7e3: NaN -> 0 by the clamp itself (FMNMX / .SAT)\n', 1)
 
 
+_MB_TAP = re.compile(r'\n        if \(true\)\n        \{\n            vec4 _\d+ = texture\(dk_tex_b0, ')
+_MB_ELSE = re.compile(r'\n        else\n        \{\n            (_\d+) = ([^;\n]+);\n        \}')
+_MB_SHADERS = {'8E42C2E76F489581'}
+
+
+def pass_mbhalf(text, name=None):
+    """pgr3-nx (2026-12-03, the shader round's item 48; NOT exact, off unless constant 1420 is 1): PGR3's motion blur
+    (ps_8E42C2E76F489581, one full-screen draw, 2.6 ms of the London race's GPU frame) takes 10 taps along the pixel's
+    motion, 1 to 5 steps of each of its two scales (taps z1 w1 z2 w2 z3 w3 z4 w4 z5 w5, each Xenos-predicated `if (true)`)
+    and averages those whose alpha marks them (weight floor(alpha)). With constant 1420 the five taps w1 z2 w3 z4 w5 are
+    not fetched and weigh 0 (their predicate false, the value vec4(0)): z1 w2 z3 w4 z5, both scales, every step once.
+    1420 = 0 (the default): `if (!false)`, the shader as before."""
+    if not name or name.upper() not in _MB_SHADERS or 'g_pgr3MbHalf' in text:
+        return text
+    taps = [m.start() for m in _MB_TAP.finditer(text)]
+    if len(taps) != 10:
+        return text
+    out = text
+    for k in (9, 6, 5, 2, 1):  # from the end: the earlier offsets stay
+        at = taps[k]
+        e = _MB_ELSE.search(out, at)
+        nxt = taps[k + 1] if k + 1 < len(taps) else len(out)
+        if not e or e.start() > nxt:
+            return text
+        out = out[:e.start(2)] + 'vec4(0.0)' + out[e.end(2):]
+        head = '\n        if (true)'
+        if out[at:at + len(head)] != head:
+            return text
+        out = out[:at] + '\n        if (!g_pgr3MbHalf)' + out[at + len(head):]
+    decl = ('#ifndef SPIRV_CROSS_CONSTANT_ID_1420\n#define SPIRV_CROSS_CONSTANT_ID_1420 0u\n#endif\n'
+            'const bool g_pgr3MbHalf = SPIRV_CROSS_CONSTANT_ID_1420 != 0u;\n\n')
+    at = out.find('\nvoid main()')
+    if at < 0:
+        return text
+    return out[:at + 1] + decl + out[at + 1:]
 _SA_TYPES = r'(?:float|vec[234]|int|ivec[234]|uint|uvec[234]|bool|bvec[234])'
 _SA_DEF = re.compile(r'^(\s*)(' + _SA_TYPES + r') (_\d+) = (.*);$')
 _SA_ATOM = re.compile(r'(?:(_\d+)(?:\.[xyzw]{1,4})?|-?\d+\.\d+(?:e[-+]?\d+)?|-?\d+u?|true|false|'
@@ -5013,7 +5048,71 @@ def pass_vfetchpgr3(text):
     return insert_before_main(text[:a] + body + text[b:], decl)
 
 
-PGR3_ROUND = ['nan7e3', 'selarm', 'negabs', 'dowhile2', 'switchif', 'vfetchpgr3']
+_SC_CONST = re.compile(r'^const (?:bool|uint|int|float) (\w+) = ', re.M)
+
+
+def pass_selconst(text):
+    """uam's GLSL front end folds `c ? a : b` on a constant c but not `mix(b, a, c)` (ssasr-nx's finding, its dk_selk):
+    a select of pass sel (dk_sel, a mix) or a bvec mix whose condition is made only of the variant's constants (the
+    specialization constants' globals and the `const bool _n = (g_x == 2u)` made from them) stays a select at run time,
+    and what only its dead side reads stays computed. Such a select is the conditional again, so the front end keeps one
+    side. Exact: the side the constant picks."""
+    consts = set(_SC_CONST.findall(text))
+    if not consts:
+        return text
+
+    def const_expr(e):
+        e = _unparen(e)
+        toks = re.findall(r'[A-Za-z_]\w*', e)
+        if not toks:
+            return False
+        for t in toks:
+            if t in ('true', 'false', 'u') or t in consts:
+                continue
+            return False
+        return re.fullmatch(r'[\w\s!&|=<>()+\-*/%^~.]+', e) is not None
+
+    def body(b):
+        out, pos = [], 0
+        changed = False
+        for m in re.finditer(r'(?<![\w.])(dk_sel|mix)\(', b):
+            if m.start() < pos:
+                continue
+            op = m.end() - 1
+            cl = matching(b, op, '(', ')')
+            if cl < 0:
+                continue
+            args = _split_args(b[op + 1:cl])
+            if len(args) != 3:
+                continue
+            if m.group(1) == 'dk_sel':
+                c, x, y = args
+            else:
+                mm = re.fullmatch(r'\s*bvec[234]\((.*)\)\s*', args[2])
+                if not mm or ',' in mm.group(1):
+                    continue
+                c, x, y = mm.group(1), args[1], args[0]
+            if not const_expr(c):
+                continue
+            out.append(b[pos:m.start()])
+            out.append(f'(({c.strip()}) ? ({x.strip()}) : ({y.strip()}))')
+            pos = cl + 1
+            changed = True
+        if not changed:
+            return b
+        out.append(b[pos:])
+        return ''.join(out)
+    def until_fixed(b):
+        for _ in range(6):
+            nb = body(b)
+            if nb == b:
+                return b
+            b = nb
+        return b
+    return map_main(text, until_fixed)
+
+
+PGR3_ROUND = ['nan7e3', 'selarm', 'negabs', 'dowhile2', 'switchif', 'vfetchpgr3']  # selconst: tried, not kept
 
 
 PASSES = [
@@ -5083,13 +5182,15 @@ PASSES = [
     ('preshader', pass_preshader),  # ssasr-nx (2026-12-01): constants 1406 (A/B 334) and 1408; before fltneg
     ('clampcensus', pass_clampcensus),  # ssasr-nx (2026-12-01): constant 1409, a test (off); before fltneg
     ('fltneg', pass_fltneg),  # ssasr-nx (2026-12-01): constant 1403 (A/B 331), both stages
+    ('selconst', pass_selconst),  # pgr3-nx (2026-12-03): the shader round; exact but +0.63 % pixel code: not in DEFAULT
     ('clamp7e3', pass_clamp7e3),  # dishonored-nx (2026-10-31; port 106): constant 990, the last pixel pass
     ('nan7e3', pass_nan7e3),  # pgr3-nx (2026-12-03): the shader round, after clamp7e3
+    ('mbhalf', pass_mbhalf),  # pgr3-nx (2026-12-03): the motion blur's half taps, constant 1420 (0: as before)
     ('dmc_pwl_fast', pass_dmc_pwl_fast),  # dmc_devil-nx: DMC_GLSL_PWL_FAST=1 only (NOT exact), no constant
     ('invariant', pass_invariant),  # dishonored-nx (2026-10-30; port 100): vertex shaders, no constant
 ]
 # banjo-nx (2026-10-21): scaled targets (648p / 900p): scale1 and fragscale (1x only) are not in the default.
-DEFAULT = ','.join(name for name, _ in PASSES if name not in ('scale1', 'fragscale'))
+DEFAULT = ','.join(name for name, _ in PASSES if name not in ('scale1', 'fragscale', 'selconst'))
 # pgr3-nx (2026-12-03): PGR3_GLSL_OFF=name,... leaves passes of the shader round (or any other) out of the default.
 _PGR3_OFF = set(p for p in os.environ.get('PGR3_GLSL_OFF', '').split(',') if p)
 if _PGR3_OFF:
@@ -5103,6 +5204,7 @@ STAGE_OF = {'earlykill': 'frag', 'noearly': 'frag', 'facesign': 'frag', 'clipspe
             'vsepi': 'vert', 'expwin': 'vert', 'expparts': 'vert', 'stack3d': 'frag', 'fetchendian': 'vert', 'expfmt': 'vert', 'skinonce': 'vert', 'bonesel': 'vert', 'aw4': 'vert', 'lightbranch': 'frag', 'nullps': 'frag', 'gpr32': 'frag', 'earlyz': 'frag', 'txq': 'frag', 'alpha': 'frag', 'alphamask': 'frag', 'earlyhoist': 'frag', 'tess': 'vert', 'vsout': 'vert', 'vszero': 'vert', 'pszero': 'frag', 'fixed16bias': 'frag'}
 STAGE_OF['invariant'] = 'vert'  # dishonored-nx (port 100)
 STAGE_OF['clamp7e3'] = 'frag'  # dishonored-nx (port 106)
+STAGE_OF['mbhalf'] = 'frag'  # pgr3-nx (2026-12-03)
 STAGE_OF['twinsel'] = 'frag'  # banjo-nx (2026-11-23)
 STAGE_OF['rcpzero'] = 'frag'  # S4ep2-XBLA-nx
 STAGE_OF['dmc_pwl_fast'] = 'frag'  # dmc_devil-nx
@@ -5148,7 +5250,7 @@ def optimise(text, passes=DEFAULT, stage=None, name=None):
     for pname, fn in PASSES:
         if pname in names and STAGE_OF.get(pname, stage) == stage and pname not in skip:
             text = fn(text, name) if fn in (pass_gpr32, pass_lightbranch, pass_nullps, pass_skinonce, pass_nofxaa,
-                                            pass_noearly, pass_twinsel) else fn(text)
+                                            pass_noearly, pass_twinsel, pass_mbhalf) else fn(text)
     return text
 
 

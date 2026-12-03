@@ -10595,6 +10595,10 @@ bool SsasrPreshaderOn() {
   static const bool clamp_census = REXCVAR_GET(ssasr_diag_clamp_census);
   if (ps_entry && clamp_census)
     s.w[35] |= 128u;  // 1409
+  // pgr3-nx (2026-12-03, pgr3_mblur_half_taps / A/B 447): [35] bit 8, the motion blur's constant 1420 (render/pipeline.cpp).
+  if (ps_entry && ps_entry->hash == 0x8E42C2E76F489581ull &&
+      ::pgr3::draw_batch::On(::pgr3::draw_batch::kMblurHalf))
+    s.w[35] |= 0x100u;
 #endif
   return s;
 }
@@ -18597,6 +18601,29 @@ u32 OobTriangleCount(const u8 *device_state, const DrawCall &call) {
 }
 }  // namespace
 
+// pgr3-nx (2026-12-03, the shader round's item 47; NOT pixel-identical, off by default): PGR3's reflection cube (its
+// six faces drawn one after another into one 256x256 colour target, each resolved into its slice of the cube texture,
+// 3.8 ms of the London race's GPU frame and some 500 draws) drawn half a frame at a time: each cube update draws faces
+// 0, 2 and 4 or 1, 3 and 5 by turns, and the faces not drawn keep the last update's image (their draws are not
+// recorded, their resolve's copy is not made; its clear after still is). The target is learned at its resolves: a
+// single-sampled 256x256 colour target resolved into slices 0-5 at level 0.
+namespace {
+struct Pgr3CubeHalf {
+  u32 target_va = 0;   // the cube's colour target, once learned
+  u32 dest_va = 0;     // the cube texture its faces resolve into
+  u32 face = 0;        // the face its draws are for now (the slice resolved last + 1)
+  u32 turn = 0;        // which half this update draws: faces with (face & 1) != turn
+  uint64_t draws_skipped = 0, faces_skipped = 0;
+};
+Pgr3CubeHalf g_cube_half;
+// pgr3_cube_half_rate (gpu/pgr3_draw_batch.h, A/B 446): the switch learns and follows the cube; its off half draws
+// every face.
+inline bool Pgr3CubeHalfOn() { return ::pgr3::draw_batch::S().on[::pgr3::draw_batch::kCubeHalf]; }
+inline bool Pgr3CubeFaceSkipped(u32 face) {
+  return (face & 1u) == g_cube_half.turn && ::pgr3::draw_batch::On(::pgr3::draw_batch::kCubeHalf);
+}
+}  // namespace
+
 bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayConstants *replay) {
   static const bool oob_on = REXCVAR_GET(ssasr_oob_triangles);
   if (oob_on && call.indexed && call.count >= 6 && !call.up_indices) [[unlikely]] {
@@ -18633,6 +18660,14 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
     if (cull_both && cb_device.valid() && (u32(cb_device.dev().m_ControlPacket.ModeControl) & 3u) == 3u &&
         SasrtCullBothLocked(device_state, call)) [[unlikely]]
       return true;
+  }
+  // pgr3-nx (2026-12-03, pgr3_cube_half_rate): a draw into the reflection cube's target for a face this update leaves.
+  if (g_cube_half.target_va && Pgr3CubeFaceSkipped(g_cube_half.face)) [[unlikely]] {
+    const GuestDevice cube_device(device_state);
+    if (cube_device.valid() && cube_device.U32(d3d::kDeviceOffsetRenderTargets) == g_cube_half.target_va) {
+      ++g_cube_half.draws_skipped;
+      return true;
+    }
   }
   // sasrt-nx (2026-11-08, sasrt_gpu_skip_inert_draws): before the fast path and the targets (SasrtInertDrawLocked). The
   // chain's next draw then finds no kept state of this one (its sequence number is not the last kept + 1): the full path.
@@ -24630,6 +24665,41 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                           u32 dest_texture_va, const d3d::TextureFetchConstant *dest_format,
                           i32 dest_x, i32 dest_y, u32 dest_level, u32 dest_slice,
                           const float clear_color[4], float clear_depth, u32 clear_stencil) {
+  // pgr3-nx (2026-12-03, pgr3_cube_half_rate): the cube's resolves; a face not drawn this update keeps its slice (the
+  // copy is not made, the clear after it is).
+  if (Pgr3CubeHalfOn() && targets && dest_level == 0 && dest_slice < 6) [[unlikely]] {
+    Pgr3CubeHalf &c = g_cube_half;
+    const u32 source_va = targets[flags & 7];
+    if (!c.target_va && (flags & 7) < 4) {
+      const HostSurface *surface = GetHostSurfaceLocked(source_va);
+      if (surface && !surface->depth && surface->width == 256 && surface->height == 256 &&
+          surface->samples == plume::RenderSampleCount::COUNT_1 && dest_slice == 0 && dest_texture_va) {
+        c.target_va = source_va;
+        c.dest_va = dest_texture_va;
+        c.face = 0;
+        RGPU_INFO("[renut] pgr3_cube_half_rate: the reflection cube's target {:08X} (256x256) into texture {:08X}",
+                  source_va, dest_texture_va);
+      }
+    }
+    if (c.target_va && source_va == c.target_va && dest_texture_va == c.dest_va) {
+      const bool skipped = Pgr3CubeFaceSkipped(dest_slice);
+      c.face = dest_slice + 1;
+      if (dest_slice == 5) {
+        c.face = 0;
+        c.turn ^= 1u;
+      }
+      if (skipped) {
+        ++c.faces_skipped;
+        static u32 logged = 0;
+        if (LogLimited(logged, 2) || (c.faces_skipped % 9000) == 0)
+          RGPU_INFO("[renut] pgr3_cube_half_rate: {} faces and {} draws not drawn so far", c.faces_skipped,
+                    c.draws_skipped);
+        ResolveTargetsLockedImpl(targets, flags, source_rect, 0, dest_format, dest_x, dest_y, dest_level, dest_slice,
+                                 clear_color, clear_depth, clear_stencil);
+        return;
+      }
+    }
+  }
   if (S4CaptureActive()) [[unlikely]] {
     const bool capture = Video::EnsureCommandListLocked();
     if (capture)

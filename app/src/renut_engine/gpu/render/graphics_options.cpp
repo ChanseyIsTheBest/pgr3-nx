@@ -62,6 +62,14 @@ REXCVAR_DEFINE_INT32(banjo_renut_dynamic_docked_high, 1080, "Nuts&Bolts/Graphics
                      "docked display's own size, 900 before night_gpu5)")
     .range(360, 1080)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// pgr3-nx (2026-12-03, the shader round's items 44-46; NOT pixel-identical, off by default): PGR3's side targets at
+// the Xbox's own sizes instead of the 3D's 1.2x (720 lines over the game's 600): bit 0 the shadow map (512, drawn
+// 614), bit 1 the reflection faces (256, drawn 307), bit 2 the bloom chain's first target (341x200, drawn 409x240).
+REXCVAR_DEFINE_INT32(pgr3_xbox_size_aux, 0, "PGR3/Renderer",
+                     "PGR3: side targets at the Xbox's sizes (not pixel-identical; 0 off): +1 shadow map 512, +2 "
+                     "reflection faces 256, +4 bloom 341x200")
+    .range(0, 7)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(banjo_renut_dynamic_steps, 4, "Nuts&Bolts/Graphics",
                      "banjo_renut_dynamic_resolution (night_gpu5, the user's request): heights between each range's low "
                      "and high, evenly spaced (multiples of 36: 576 612 648 684 handheld 540-720; 1008 1044 docked "
@@ -213,6 +221,17 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
     return resolution;  // multisampled: the scene's
   const u32 width = d3d::SurfaceWidth(desc.Size);
   const u32 height = d3d::SurfaceHeight(desc.Size);
+  // pgr3-nx (2026-12-03): pgr3_xbox_size_aux, the side targets at the Xbox's sizes (off by default).
+  static const int xbox_aux = REXCVAR_GET(pgr3_xbox_size_aux);
+  if (xbox_aux) {
+    const bool depth = d3d::IsDepthFormat(desc.Format);
+    if ((xbox_aux & 1) && depth && width == 512 && height == 512)
+      return {};
+    if ((xbox_aux & 2) && width == 256 && height == 256)
+      return {};
+    if ((xbox_aux & 4) && !depth && width == 341 && height == 200)
+      return {};
+  }
   if (IsShadowMap(desc, width, height))
     return g_latched.shadow_follows_resolution ? resolution : g_latched.shadow_scale;
   if (g_latched.full_ambient_occlusion && IsAmbientOcclusion(desc, width, height))
