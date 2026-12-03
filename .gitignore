@@ -51,5 +51,3 @@ pgo-inplace/*
 *.xexp
 app/generated_gw/
 
-# pgr3-nx (2026-12-03): the NRO icon from the user's box art (app/CMakeLists.txt uses it when present; not committed)
-tools/switch/icon/pgr3_icon_boxart.jpg
