@@ -38,16 +38,19 @@ def title_of(bot):
 
 
 def close_game(bot, want):
-    bot.send('click HOME')
-    time.sleep(2.5)
-    bot.send('click X')
-    time.sleep(1.5)
-    bot.send('click A')
-    for _ in range(24):
-        time.sleep(0.5)
-        if title_of(bot) != want:
-            time.sleep(1.5)
-            return 'closed'
+    # 2026-12-14: up to four times: after a long run without a press the virtual controller is asleep and the first press
+    # (or the one after HOME) is lost; what follows then only resumes the game, and the next round closes it.
+    for _ in range(4):
+        bot.send('click HOME')
+        time.sleep(3.0)
+        bot.send('click X')
+        time.sleep(2.0)
+        bot.send('click A')
+        for _ in range(16):
+            time.sleep(0.5)
+            if title_of(bot) != want:
+                time.sleep(1.5)
+                return 'closed'
     return 'STILL RUNNING (not killed: look at the console)'
 
 

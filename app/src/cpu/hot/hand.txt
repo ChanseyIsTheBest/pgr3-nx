@@ -8,16 +8,16 @@
 # gate"); a PC or Ryujinx profile never qualifies. Katamari's natives were removed from this list.
 
 # pgr3-nx (2026-12-02): PGR3's natives, the Audio Worker (XAudio). The mixer: pgr3_hand_audio.h, docs/pgr3-natives-audio-mix.md.
-82412BF8 inexact calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # con4_stereo race: 747 of 3277 Audio Worker samples (9.3 % of a core), 657 in the ramp loop (3 tbl swaps, a stack store of the gain, a card test a vector); 4 vectors a step, cards once a channel, flush mode once, silent routes skipped
-82410420 inexact   # con4_stereo race: 826 of 3277 Audio Worker samples (10.9 % of a core), flat: 207 byte-swapped stack accesses, 180 carded stores, lfs/stfs conversions a sample; generated statement-for-statement translation, frame in locals, 165 invariant object words read once, cards once a range
+82412BF8 id=82412BF8_v2 inexact calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # con4_stereo race: 747 of 3277 Audio Worker samples (9.3 % of a core), 657 in the ramp loop (3 tbl swaps, a stack store of the gain, a card test a vector); 4 vectors a step, cards once a channel, flush mode once, silent routes skipped
+82410420 id=82410420_v2 inexact   # con4_stereo race: 826 of 3277 Audio Worker samples (10.9 % of a core), flat: 207 byte-swapped stack accesses, 180 carded stores, lfs/stfs conversions a sample; generated statement-for-statement translation, frame in locals, 165 invariant object words read once, cards once a range
 82414798 inexact   # con4_stereo race: 122 of 3277 Audio Worker samples (1.0 % of a core), 114 in the inlined memset (four word stores and a card test each 16 bytes); one memset with its cards, no division at 48 kHz; exact by construction
 # The voice effects: pgr3_hand_audio_fx.h, docs/pgr3-natives-audio-fx.md.
-8239D0E0 inexact   # biquad low-pass: con2 race 7.6 % of a core, con4 258 samples; 16 dot products (fmul + 2 faddp) a block, the 2-fmla chain a sample, the pointer's stack round trip and a card check at each store; native: block state-space IIR, 3 fused FIR taps a block, one card per range
+8239D0E0 id=8239D0E0_v2 inexact   # biquad low-pass: con2 race 7.6 % of a core, con4 258 samples; 16 dot products (fmul + 2 faddp) a block, the 2-fmla chain a sample, the pointer's stack round trip and a card check at each store; native: block state-space IIR, 3 fused FIR taps a block, one card per range
 823974B0 inexact   # 4-band crossover compressor: con2 race 4.0 %, con4 278 samples (the thread's largest effect); 9 dot products a sample with the coefficients reloaded from the host stack; native: 4 + 2 biquads in vector lanes, 11 fmla a sample, coefficients in registers
-8242A3A8 inexact   # mono 16-bit PCM source: con2 race 4.3 %, con4 147 samples (63 at +0xc40: the lvlx halfword gathers); native: the aligned kernel 8241E190 with lane loads (one vector load at step 1.0), exact positions; the general kernel declines to the copy
-8239A5D0 inexact   # first-order filter: con2 race 3.6 %, con4 95 samples; the fmul/fmadd chain and five byte-swapped stores with card checks a loop; native: block state-space recursion, one card per range
-8242A488 inexact   # stereo 16-bit PCM source: con2 race 2.2 %, con4 18 samples; as 8242A3A8 (kernel 8241E450, right channel +1024)
-8239AA98 inexact   # level meter: con2 race 1.4 %, con4 91 samples (26 of 28 in the hottest window on the accumulator's reload through guest memory); native: the same fmadds chain in a register, bit-exact
+8242A3A8 id=8242A3A8_v2 inexact   # mono 16-bit PCM source: con2 race 4.3 %, con4 147 samples (63 at +0xc40: the lvlx halfword gathers); native: the aligned kernel 8241E190 with lane loads (one vector load at step 1.0), exact positions; the general kernel declines to the copy
+8239A5D0 id=8239A5D0_v2 inexact   # first-order filter: con2 race 3.6 %, con4 95 samples; the fmul/fmadd chain and five byte-swapped stores with card checks a loop; native: block state-space recursion, one card per range
+8242A488 id=8242A488_v2 inexact   # stereo 16-bit PCM source: con2 race 2.2 %, con4 18 samples; as 8242A3A8 (kernel 8241E450, right channel +1024)
+8239AA98 id=8239AA98_v2 inexact   # level meter: con2 race 1.4 %, con4 91 samples (26 of 28 in the hottest window on the accumulator's reload through guest memory); native: the same fmadds chain in a register, bit-exact
 8239BCF8 inexact   # rear-channel matrix + level follower: con2 race 1.1 % (57 of 582 from report 1), con4 115 samples; slot accumulations through guest memory, +12 reloaded a sample, ramp integers through the stack; native: vectors + register chains, bit-exact
 # pgr3-nx (2026-12-02): PGR3's exact natives, the Main XThread and the worker XT@822819E8 (pgr3_hand_main.h,
 # pgr3_hand_worker.h, docs/pgr3-natives-worker-main.md): checked by the guard.
@@ -31,3 +31,613 @@
 824788D0 id=82C111C0 exact=r3   # memcpy: std r3,-8(r1), byte head to 8-byte dst alignment, 128-byte blocks / doublewords / words / bytes by the source alignment, ld r3,-8(r1) at every return (listing compared with the native's description); con44 driving: inlined in many copies (n_8219FA18's alone 0.4 % of a core on the Main XThread)
 82478FF0 id=82C116F0 exact=r3   # memset: addi r0,r5,1; mtctr r0; ori r6,r3,0, bytes to 4-byte alignment, the byte replicated, four stw a block, up to three stw, up to three stb (the native's description); r3 not written
 821B12D0 inexact calls=__imp__sub_821B12D0   # zlib 1.2.1 inflate(): the archives' blocks (.stream2 .pak ...); a whole stream on a fresh state decoded by the host's zlib into the guest's output, the stream and state fields set as 1.2.1 leaves them at DONE; zlib's internal scratch not rebuilt (pgr3_hand_inflate.h). London race: 20 % of a core on the loader threads
+# pgr3-nx (2026-12-14): the natives library's (natives/, tools/natives_find.py), the same instructions in PGR3: pgr3_hand_library.h.
+823C9DB0   # Direct3D's SetVertexShaderConstantF (kameo-nx's n_820C9C38): 35 functions call it, every constant upload of every draw; unaligned vector loads emulated and a card a vector -> one copy and one card range
+823C9EF8   # SetPixelShaderConstantF (kameo-nx's n_820C9D80): 26 functions call it
+82478CF0 exact=r4,r5,r6,r7,r8,r9,r10   # the C runtime's small memcpy (blur-nx's n_82954218): byte and word loops with a card a store -> the host's move and one card range
+8247E910 exact=r3   # the C runtime's memmove (bangaio-nx's n_82424250): its forward half is the memcpy native
+# pgr3-nx (2026-12-16): new natives of the faster audio set (cpu/hot/v2/)
+8239A990 id=8239A990_v2 inexact   # the peak meter: one pass of unsigned maxima over the absolute-value bit patterns (pgr3/fast/effects; bit 10)
+# >>> pgr3 sdk natives (natives-work/integrate/assemble_pgr3.py; do not edit inside)
+# 600 natives, written 2026-12-16; group in the comment. id=S<address>: the wrapper of sdk/pgr3_sdk_natives.h.
+82479090 id=S82479090   # [sdk 0 C runtime] C runtime strncpy (n bytes written, zero padded)
+82479D30 id=S82479D30 exact=r9,r10,f1   # [sdk 0 C runtime] C runtime _copysign (three stack stores)
+82479D68 id=S82479D68 exact=r3   # [sdk 0 C runtime] C runtime _finite (stores f1 at r1+16)
+82479D88 id=S82479D88 exact=r3   # [sdk 0 C runtime] C runtime _fpclass (x86 class bits; frame stores; r3 only)
+8247AE80 id=S8247AE80 exact=r3   # [sdk 0 C runtime] C runtime strncmp
+8247B9D0 id=S8247B9D0 exact=r3   # [sdk 0 C runtime] C runtime toupper
+8247B9F0 id=S8247B9F0 exact=r3,r5,r6   # [sdk 0 C runtime] C runtime memchr
+8247BC98 id=S8247BC98 exact=r3   # [sdk 0 C runtime] C runtime wcscmp (UTF-16, result -1/0/1)
+8247BCE0 id=S8247BCE0 inexact   # [sdk 0 C runtime] C runtime wcscpy_s (success path; frame stores)
+8247BDC8 id=S8247BDC8 exact=r3,r10   # [sdk 0 C runtime] C runtime wcslen
+8247BDF0 id=S8247BDF0 exact=r3   # [sdk 0 C runtime] C runtime _stricmp (2 console samples)
+8247C0B0 id=S8247C0B0 exact=r3,r6   # [sdk 0 C runtime] C runtime strchr (r6 = last byte)
+8247C0F0 id=S8247C0F0 exact=r3   # [sdk 0 C runtime] C runtime strrchr (last occurrence)
+8247C1D8 id=S8247C1D8   # [sdk 0 C runtime] C runtime wcsncpy (UTF-16)
+8247C368 id=S8247C368 inexact exact=r3   # [sdk 0 C runtime] C runtime strncpy_s (success and _TRUNCATE paths; frame stores)
+8247D2C8 id=S8247D2C8 inexact exact=r3   # [sdk 0 C runtime] C runtime _itoa/_ultoa core
+8247D398 id=S8247D398 exact=r3   # [sdk 0 C runtime] C runtime wcsstr (UTF-16)
+8247D478 id=S8247D478 exact=r3   # [sdk 0 C runtime] C runtime strcspn (256-bit set on the stack below r1)
+8247D510 id=S8247D510   # [sdk 0 C runtime] C runtime strncat
+8247DA60 id=S8247DA60 inexact exact=r3,r8,r9,r10   # [sdk 0 C runtime] C runtime div(n, d): quotient << 32 | remainder
+8247DBD8 id=S8247DBD8 exact=r10   # [sdk 0 C runtime] C runtime wcscat (UTF-16)
+8247DC10 id=S8247DC10 exact=r10   # [sdk 0 C runtime] C runtime wcscpy (UTF-16)
+8247DC30 id=S8247DC30 exact=r3   # [sdk 0 C runtime] "C" locale name check (r4 null, "", or "C" gives 0x825429F0)
+8247E2E0 id=S8247E2E0 exact=r3,r8,r9,r10   # [sdk 0 C runtime] masked exchange of the word at 0x825429F4
+8247E430 id=S8247E430 inexact exact=r3,r4,r5,r6,f1,f2,f4,f5,f6   # [sdk 0 C runtime] rint with floating-point mode save/restore, +0 for a rounded zero (3 console samples; finite arguments)
+8247E538 id=S8247E538 inexact exact=r3   # [sdk 0 C runtime] C runtime strcat_s (success path; frame stores)
+8247E650 id=S8247E650 exact=r3   # [sdk 0 C runtime] C runtime wcsncmp (UTF-16)
+8247E6A0 id=S8247E6A0 inexact exact=r3   # [sdk 0 C runtime] C runtime wcsncpy_s (success and _TRUNCATE paths; frame stores; 160 callers)
+8247EEA8 id=S8247EEA8 exact=r3   # [sdk 0 C runtime] C runtime strspn (256-bit set on the stack below r1)
+8247EF58 id=S8247EF58 exact=r5,r10   # [sdk 0 C runtime] C runtime wcsncat (UTF-16)
+8247EFA8 id=S8247EFA8 inexact   # [sdk 0 C runtime] C runtime wcsncat_s (success and _TRUNCATE paths; frame stores)
+8247F140 id=S8247F140 inexact exact=r3   # [sdk 0 C runtime] C runtime wcscat_s (success path; frame stores)
+8247F258 id=S8247F258 exact=r3   # [sdk 0 C runtime] C runtime wide-character lower-case map (ASCII)
+8247F8D8 id=S8247F8D8 exact=r3   # [sdk 0 C runtime] C runtime operating-system error to errno map (45-pair table)
+82480158 id=S82480158 inexact exact=r3,r4,r5,r6,f1,f2,f4,f5,f6   # [sdk 0 C runtime] rint with floating-point mode save/restore (1 console sample; finite arguments)
+82480E90 id=S82480E90 exact=r3,r5,f1   # [sdk 0 C runtime] C runtime unsigned 64-bit integer to double (truncating)
+82481058 id=S82481058 exact=r3,r10   # [sdk 0 C runtime] C runtime isdigit (ctype table, mask 0x4)
+82481078 id=S82481078 exact=r3,r10   # [sdk 0 C runtime] C runtime isxdigit (ctype table, mask 0x80)
+82481098 id=S82481098 exact=r3,r10   # [sdk 0 C runtime] C runtime isspace (ctype table, mask 0x8)
+82481F38 id=S82481F38 exact=r3   # [sdk 0 C runtime] C runtime tolower
+824820B0 id=S824820B0 exact=r3   # [sdk 0 C runtime] C runtime strlen (word-at-a-time version)
+82482350 id=S82482350 inexact exact=r3   # [sdk 0 C runtime] C runtime _wcsicmp with null checks (frame stores)
+82482510 id=S82482510 exact=r3   # [sdk 0 C runtime] C runtime _strnicmp
+82482570 id=S82482570 inexact exact=r3   # [sdk 0 C runtime] C runtime _strnicmp with null checks (frame stores)
+82482778 id=S82482778 exact=r3,f13   # [sdk 0 C runtime] r3 = (double at *r3 >= 0.0), an unnamed float helper
+82484A28 id=S82484A28 exact=r3   # [sdk 0 C runtime] C runtime exception-flag word to status code
+82484E40 id=S82484E40 exact=r10,f1   # [sdk 0 C runtime] C runtime exponent setter (ldexp helper)
+82484E68 id=S82484E68 exact=r3   # [sdk 0 C runtime] C runtime frexp exponent (hi halfword - 1022)
+82484E80 id=S82484E80 exact=r10,f1   # [sdk 0 C runtime] C runtime exponent adder (ldexp helper)
+82484EB8 id=S82484EB8 exact=r3,r9,r10   # [sdk 0 C runtime] C runtime float classifier (1 +inf, 2 -inf, 3 qNaN, 4 sNaN)
+82484F40 id=S82484F40 exact=r9,f1   # [sdk 0 C runtime] C runtime frexp(x, int*) (denormals normalised by shifting)
+82485190 id=S82485190 exact=r3   # [sdk 0 C runtime] C runtime _chvalidator (locale ctype table & r4)
+82486E80 id=S82486E80 exact=f1,f4,f5,f6   # [sdk 0 C runtime] C runtime round to nearest even by the 2^52 trick
+8248ED50 id=S8248ED50 exact=r3,r10   # [sdk 0 C runtime] C runtime lead-byte test (locale ctype table & 0x8000)
+8248FF18 id=S8248FF18 exact=r3   # [sdk 0 C runtime] C runtime mbtowc of the C locale (one byte to one 16-bit character)
+82479650 id=S82479650 exact=r8,r9,r10,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13   # [sdk 1 maths] C runtime sin (105 callers; table 0x82542890; |x| >= 2.2e8 gives the NaN constant), 0 console samples
+82479728 id=S82479728 exact=r9,r10,f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13   # [sdk 1 maths] C runtime cos (106 callers), 0 console samples
+8247A088 id=S8247A088 exact=r10,f1,f10,f11,f12,f13   # [sdk 1 maths] C runtime atan (29 callers; table 0x82542910), 0 console samples
+8247A170 id=S8247A170 exact=r9,r10,f1,f10,f11,f12,f13   # [sdk 1 maths] C runtime atan2(f1, f2) (17 callers; same instructions as Katamari's 827E9198), 0 console samples
+8247A2A0 id=S8247A2A0 exact=r3,f13   # [sdk 1 maths] C runtime integer classifier for pow (2 even, 1 odd, 0 other; same instructions as Katamari's 827E9548), 0 console samples
+8247D750 id=S8247D750 exact=r8,r9,r10,f1,f10,f11,f12,f13   # [sdk 1 maths] C runtime exp (9 callers; no wrapper: clamps by fsel), 0 console samples
+8247AAA0 id=S8247AAA0 inexact exact=r3,r4,r5,r6,r10,f1,f2,f4,f5,f6,f10,f11,f12,f13   # [sdk 1 maths] C runtime tan, matherr-style wrapper (5 direct callers), 0 console samples; declines inf/NaN/huge/denormal reduced/non-nearest rounding
+8247D830 id=S8247D830 inexact exact=r3,r4,r5,r6,r7,r8,r9,r10,f1,f2,f7,f8,f9,f10,f11,f12,f13   # [sdk 1 maths] C runtime log / log10 wrapper (r4 = 26 / 27; thunks 8247DA58 / 8247DA50), 0 console samples
+82479360 id=S82479360 inexact exact=r3,r4,r5,r6,r10,f1,f2,f12,f13   # [sdk 1 maths] C runtime asin (r4 = 0, thunk 82479640) / acos (r4 = 1, thunk 82479648) wrapper, 0 console samples
+8247E300 id=S8247E300 inexact exact=r3,r4,r5,r6,r10,f1,f4,f5,f6   # [sdk 1 maths] C runtime modf(x, double* ip) wrapper (1 caller, 822291F0), 0 console samples
+8247BA30 id=S8247BA30 inexact exact=r3,r4,r5,r6,r7,r8,r9,r10,f1   # [sdk 1 maths] C runtime fmod(x, y) wrapper with the exponent loop (12 callers), 0 console samples
+8247A498 id=S8247A498 inexact exact=r3,r4,r5,r6,r7,r8,r9,r10,f1,f2,f7,f8,f9,f10,f11,f12,f13   # [sdk 1 maths] C runtime pow(x, y) (67 callers, 7 console samples), matherr-style wrapper with its callees inlined; declines NaN x or y (y == 0 accepts any x), denor
+8247A310 id=S8247A310 exact=r3,r9,r10,f1,f13   # [sdk 1 maths] C runtime pow's infinity-case helper (x, y, out = r5; 1 caller, 8247A498), 0 console samples; declines NaN operands
+824837F8 id=S824837F8 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _output (printf core) for string streams, narrow conversions %c %s %d %i %u %x %X %o %p, XDK 2.0.2099, PGR3 (declines FILE streams, floats, 
+82487B98 id=S82487B98 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _output_s (secure printf core, sprintf_s's) for string streams, same conversions, XDK 2.0.2099, PGR3
+824791D8 id=S824791D8 inexact exact=r3   # [sdk 2 printf and parsing] C runtime sprintf(buf, fmt, ...), XDK 2.0.2099, PGR3 (38 call sites; declines floats, %n, wide arguments, null buf / fmt)
+8247B8D0 id=S8247B8D0 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _snprintf(buf, count, fmt, ...) of this build (cnt = count unclamped, no error return), XDK 2.0.2099, PGR3 (31 call sites; fits-in-count res
+82480EB8 id=S82480EB8 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _vsnprintf_l(buf, count, fmt, locale, va_list) (also _vsnprintf 82480F98), XDK 2.0.2099, PGR3 (fits-in-count results and the size query buf 
+8247C4D8 id=S8247C4D8 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _vsprintf_l(buf, fmt, locale, va_list) (also vsprintf 8247C598), XDK 2.0.2099, PGR3
+824792C8 id=S824792C8 inexact exact=r3   # [sdk 2 printf and parsing] C runtime sprintf_s(buf, size, fmt, ...), XDK 2.0.2099, PGR3 (39 call sites; fits-in-size results only)
+8247AFD8 id=S8247AFD8 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _vsprintf_s_l(buf, size, fmt, locale, va_list) (sprintf_s's callee), XDK 2.0.2099, PGR3 (fits-in-size results only)
+82488738 id=S82488738 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _woutput_s (secure WIDE printf core) for string streams: %c %s %d %i %u %x %X %o %p with wide arguments, XDK 2.0.2099, PGR3 (declines %hs %h
+82486F30 id=S82486F30 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _woutput (WIDE printf core) for string streams, same conversions, XDK 2.0.2099, PGR3
+8247C148 id=S8247C148 inexact exact=r3   # [sdk 2 printf and parsing] C runtime swprintf_s(wbuf, size, wfmt, ...), XDK 2.0.2099, PGR3 (213 call sites in 13 functions; fits-in-size results only)
+8247B350 id=S8247B350 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _vswprintf_s_l(wbuf, size, wfmt, locale, va_list) (swprintf_s's callee), XDK 2.0.2099, PGR3 (fits-in-size results only)
+8247C238 id=S8247C238 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _snwprintf(wbuf, count, wfmt, ...) of this build (cnt = 2 * count unclamped), XDK 2.0.2099, PGR3 (fits-in-count results only)
+8247AD68 id=S8247AD68 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _vswprintf_l(wbuf, wfmt, locale, va_list) (also vswprintf 8247AE68), XDK 2.0.2099, PGR3
+8247EB70 id=S8247EB70 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _strtoxl core of strtol 8247EE68 / strtoul 8247EE88 (and atol 82479F68, 25 call sites) (no overflow), XDK 2.0.2099, PGR3
+8248B5A0 id=S8248B5A0 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _wcstoxl core of wcstol 8248B848 / _wtol 8247DBC8 (wide strtol, no overflow), XDK 2.0.2099, PGR3
+8248EE68 id=S8248EE68 inexact exact=r3   # [sdk 2 printf and parsing] C runtime __ld12tod (12-byte long double to double: round, denormal, overflow), XDK 2.0.2099, PGR3
+8248FC88 id=S8248FC88 inexact   # [sdk 2 printf and parsing] C runtime __mtold12 (digit values to a normalised 12-byte long double), XDK 2.0.2099, PGR3
+824851C0 id=S824851C0 inexact exact=r3   # [sdk 2 printf and parsing] C runtime __strgtold12 (decimal string to 12-byte long double, the form _fltin2 calls), XDK 2.0.2099, PGR3
+824850D8 id=S824850D8 inexact exact=r3   # [sdk 2 printf and parsing] C runtime _fltin2 (string to {flags, consumed, double} record), XDK 2.0.2099, PGR3
+82479E60 id=S82479E60 inexact exact=f1   # [sdk 2 printf and parsing] C runtime atof core (82479F60 is atof), XDK 2.0.2099, PGR3
+8247E9D0 id=S8247E9D0 inexact exact=f1   # [sdk 2 printf and parsing] C runtime strtod (no-errno results; this build sets ERANGE on every underflow), XDK 2.0.2099, PGR3
+82425BA0 id=S82425BA0 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (float any): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82425D30 id=S82425D30 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (float 1ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82425E40 id=S82425E40 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (float 2ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82425F60 id=S82425F60 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (float 4ch (2 console samples)): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, update
+82426098 id=S82426098 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (float 6ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+824261E8 id=S824261E8 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (int16 any): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82426400 id=S82426400 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (int16 1ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82426530 id=S82426530 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (int16 2ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82426688 id=S82426688 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (int16 4ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82426828 id=S82426828 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (int16 6ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82426A18 id=S82426A18 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (uint8 any): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82426C10 id=S82426C10 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (uint8 1ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82426D40 id=S82426D40 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (uint8 2ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82426E98 id=S82426E98 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (uint8 4ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82427038 id=S82427038 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio unity-rate source kernel (uint8 6ch): interleaved input x ramping gain to deinterleaved float rows 1024 bytes apart, updates position/gain/outp
+82427228 id=S82427228 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (float any): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+82427518 id=S82427518 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (float 1ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+82427660 id=S82427660 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (float 2ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+824277D0 id=S824277D0 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (float 4ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+82427988 id=S82427988 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (float 6ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+82427B98 id=S82427B98 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (int16 any): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+824280F0 id=S824280F0 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (int16 1ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+824282C8 id=S824282C8 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (int16 2ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+82428538 id=S82428538 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (int16 4ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+824288D8 id=S824288D8 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (int16 6ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+82428DC0 id=S82428DC0 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (uint8 any): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+82429318 id=S82429318 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (uint8 1ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+824294F0 id=S824294F0 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (uint8 2ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+82429768 id=S82429768 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (uint8 4ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+82429B18 id=S82429B18 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio 2x-rate source kernel (uint8 6ch): two outputs per input (midpoint with the history word, then the sample), history word per channel at +52 (in
+8242A568 id=S8242A568 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio 16-bit PCM SRC source, 4 channels: dispatcher with aligned kernel 8241E780 inlined (general kernel 82423558 declines to the copy); r3/f1 as 824
+8242A648 id=S8242A648 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio 16-bit PCM SRC source, 6 channels: dispatcher with aligned kernel 8241EB90 inlined
+8242A028 id=S8242A028 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio float SRC source, 1 channel: dispatcher with aligned kernel 8241F288 inlined (4-sample blocks); the general kernel 82421890 case declines to th
+8242A108 id=S8242A108 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio float SRC source, 2 channels: dispatcher with aligned kernel 8241F4C8 inlined; general kernel 82421B98 case declines
+8242A1E8 id=S8242A1E8 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio float SRC source, 4 channels: dispatcher with aligned kernel 8241F748 inlined; general kernel 82421F10 case declines
+8242A2C8 id=S8242A2C8 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio float SRC source, 6 channels: dispatcher with aligned kernel 8241FA48 inlined (channel 3 uses vmaddfp); general kernel 824223A0 case declines
+8242A728 id=S8242A728 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio uint8 SRC source, 1 channel: dispatcher with aligned kernel 8241FDD0 inlined (16-sample blocks, samples 4..7 use vmaddfp); general kernel 82424
+8242A808 id=S8242A808 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio uint8 SRC source, 2 channels: dispatcher with aligned kernel 82420168 inlined; general kernel 824249B8 case declines
+8242A8E8 id=S8242A8E8 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio uint8 SRC source, 4 channels: dispatcher with aligned kernel 824205F0 inlined; general kernel 82424DF8 case declines
+8242A9C8 id=S8242A9C8 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio uint8 SRC source, 6 channels: dispatcher with aligned kernel 82420C28 inlined; general kernel 824253E0 case declines
+8241F288 id=S8241F288 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio float SRC aligned kernel, 1 channel (r3 input, r5 output, r6 samples, r7 state; reached from 8242A028 and the table at 0x82134FD8); declines n<
+8241F4C8 id=S8241F4C8 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio float SRC aligned kernel, 2 channels (table 0x82134FE0)
+8241F748 id=S8241F748 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio float SRC aligned kernel, 4 channels (table 0x82134FE8)
+8241FA48 id=S8241FA48 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio float SRC aligned kernel, 6 channels (table 0x82134FF0; channel 3 uses vmaddfp)
+8241FDD0 id=S8241FDD0 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio uint8 SRC aligned kernel, 1 channel (table 0x82134FF8; samples 4..7 of each 16 use vmaddfp); f1 = 82480E90 result unscaled (the scaled fraction
+82420168 id=S82420168 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio uint8 SRC aligned kernel, 2 channels (table 0x82135000)
+824205F0 id=S824205F0 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio uint8 SRC aligned kernel, 4 channels (table 0x82135008)
+82420C28 id=S82420C28 inexact exact=r1,r3,f1   # [sdk 3 XAudio sample loops] XAudio uint8 SRC aligned kernel, 6 channels (table 0x82135010)
+82421890 id=S82421890 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (float 1ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+82421B98 id=S82421B98 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (float 2ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+82421F10 id=S82421F10 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (float 4ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+824223A0 id=S824223A0 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (float 6ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+82421498 id=S82421498 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (float any ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp t
+82422E28 id=S82422E28 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (int16 1ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+82423168 id=S82423168 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (int16 2ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+82423558 id=S82423558 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (int16 4ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+82423AC8 id=S82423AC8 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (int16 6ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+82422990 id=S82422990 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (int16 any ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp t
+82424668 id=S82424668 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (uint8 1ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+824249B8 id=S824249B8 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (uint8 2ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+82424DF8 id=S82424DF8 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (uint8 4ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+824253E0 id=S824253E0 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (uint8 6ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp to d
+824241E0 id=S824241E0 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio general sample-rate converter kernel (uint8 any ch, history sample, any alignment): linear interpolation on a 32.32 position with a gain ramp t
+8242AAA8 id=S8242AAA8 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, unity rate, float, 1 channel: vector dispatcher of kernel 82425D30 (n a multiple of 8 frames, 16-byte aligned in/out: out = in * 
+8242AC88 id=S8242AC88 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, unity rate, float, 2 channels (deinterleave, rows 1024 bytes apart): vector dispatcher of kernel 82425E40; declines the kernel pa
+8242AEB8 id=S8242AEB8 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, unity rate, float, 6 channels: vector dispatcher of kernel 82426098; declines the kernel path, ch=0, n>256, overlaps, NaN
+8242B200 id=S8242B200 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, unity rate, int16, 1 channel (n a multiple of 16 frames): vector dispatcher of kernel 82426400; declines the kernel path, ch=0, n
+8242B438 id=S8242B438 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, unity rate, int16, 2 channels: vector dispatcher of kernel 82426530; declines the kernel path, ch=0, n>256, overlaps, NaN
+8242B688 id=S8242B688 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, unity rate, int16, 6 channels: vector dispatcher of kernel 82426828; declines the kernel path, ch=0, n>256, overlaps, NaN
+8242BA08 id=S8242BA08 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, unity rate, uint8, 1 channel (n a multiple of 32 frames): vector dispatcher of kernel 82426C10; declines the kernel path, ch=0, n
+8242BCF8 id=S8242BCF8 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, 2x rate, float, 1 channel (n a multiple of 4 frames, two outputs a frame, history float at +52): vector dispatcher of kernel 8242
+8242BF80 id=S8242BF80 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, 2x rate, int16, 1 channel (n a multiple of 8 frames; vavgsh of the sample and its predecessor, history halfword at +52): vector d
+8242C248 id=S8242C248 inexact exact=r1   # [sdk 3 XAudio sample loops] XAudio source voice, 2x rate, uint8, 1 channel (n a multiple of 16 frames; vavgsb, history byte at +52): vector dispatcher of kernel 82429318; decline
+8240FEE8 id=S8240FEE8 inexact exact=r1,r3 calls=__imp__sub_823C1C40,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 3 XAudio sample loops] XAudio engine performance query (not a sample loop): r4 = 2 reads a float of the effect's table, 3 reads the clock and the effect's two 64-bit busy co
+82414DA0 id=S82414DA0 inexact exact=r1 calls=8247A498,82479728,82479358   # [sdk 3 XAudio sample loops] reverb: shelving-filter coefficient design (dB to gain by pow, a sine by 82479728, a square root by 82479358), two floats stored at +24 / +28 of its p
+82415200 id=S82415200 inexact exact=r1,r3 calls=__imp__sub_8241DF70,8247A498,82479358,82414DA0   # [sdk 3 XAudio sample loops] reverb setup from a parameter block (r4) into the effect state (r3, 0x4CA00 bytes): delay-line lengths from the sample rate through 8241DF70 (nearest 
+82416098 id=S82416098 inexact exact=r1,r3 calls=8247A498,__imp__sub_82414F08,82414DA0,__imp__sub_82414F70,__imp__sub_82414FD8,__imp__sub_82415040,__imp__sub_824150A8,__imp__sub_82415110,__imp__sub_82415178   # [sdk 3 XAudio sample loops] reverb default state (r3 = the effect state): 379 stores of default parameters and the ring-buffer initialisers 82414F08 .. 82415178; the guard cannot
+82416CC0 id=S82416CC0 inexact exact=r1,r3 calls=__imp__sub_8247DA50   # [sdk 3 XAudio sample loops] reverb parameter conversion (r4 = the user parameters, r5 = the engine's block): integer times scaled to float, dB through log10 (8247DA50) to a clamp
+82430B10 id=S82430B10 inexact exact=r1,r3   # [sdk 3 XAudio sample loops] the texture tiling code's block copy (r3 dst, r4 src, r5 bytes): alignment head, 16-byte pieces, zeroed 128-byte lines, a tail only while the source i
+82432408 id=S82432408 inexact exact=r1 calls=__imp__sub_82431F58   # [sdk 3 XAudio sample loops] byte-order conversion of a buffer in place (r3 buffer, r4 format, r5 stride, r6 count): the order from 82431F58 on a 16-byte pattern, 16-byte pieces b
+824384E0 id=S824384E0 inexact exact=r1,r3 calls=82437D78   # [sdk 3 XAudio sample loops] XAudio timing estimator (not a sample loop): a double ring of 25 smoothed values at +80, 20-unit time slots in two linked lists (+364 / +372); the gua
+8240FED4 id=S8240FED4 exact=r1   # [sdk 4 XAudio glue] empty method
+8240FED8 id=S8240FED8 exact=r3   # [sdk 4 XAudio glue] GetField8: *out = this+8
+8240FE40 id=S8240FE40 exact=r3   # [sdk 4 XAudio glue] descriptor fill (kind 6, value 3750)
+82412738 id=S82412738 exact=r3   # [sdk 4 XAudio glue] descriptor fill (kind 2)
+82412B88 id=S82412B88 exact=r3   # [sdk 4 XAudio glue] descriptor fill (kind 6)
+82410408 id=S82410408 exact=r3   # [sdk 4 XAudio glue] state size 0x4CA58
+82412B28 id=S82412B28 exact=r3   # [sdk 4 XAudio glue] AddRef of the interface at +4
+82412BA8 id=S82412BA8 exact=r3   # [sdk 4 XAudio glue] GetByte32
+82413450 id=S82413450 exact=r3   # [sdk 4 XAudio glue] GetByte152
+82412BB8 id=S82412BB8 exact=r3   # [sdk 4 XAudio glue] SetByte32
+82412BE8 id=S82412BE8 exact=r1   # [sdk 4 XAudio glue] out = this-4
+82413598 id=S82413598 exact=r3   # [sdk 4 XAudio glue] GetFloat92
+824135B8 id=S824135B8 exact=r3   # [sdk 4 XAudio glue] GetFloat96
+824135A8 id=S824135A8 exact=r3   # [sdk 4 XAudio glue] SetFloat92
+824135C8 id=S824135C8 exact=r3   # [sdk 4 XAudio glue] SetFloat96
+82414550 id=S82414550 exact=r1   # [sdk 4 XAudio glue] empty method
+82414568 id=S82414568 exact=r1   # [sdk 4 XAudio glue] clear word 4
+824149B0 id=S824149B0 exact=r1   # [sdk 4 XAudio glue] base vtable word
+824151E0 id=S824151E0 exact=r1   # [sdk 4 XAudio glue] SetWord100
+824151E8 id=S824151E8 exact=r1   # [sdk 4 XAudio glue] SetScaledFloat92 (f1 * 0.01)
+82414780 id=S82414780 exact=r1   # [sdk 4 XAudio glue] interface pointer from an object pointer (this + 8, null stays null)
+82414610 id=S82414610 exact=r3   # [sdk 4 XAudio glue] GetFormat: three words from this+20
+82414638 id=S82414638 exact=r3   # [sdk 4 XAudio glue] GetFormat from an interface pointer (this - 8, null stays null)
+82413550 id=S82413550 exact=r3   # [sdk 4 XAudio glue] copy of 14 words and a flag byte
+82413040 id=S82413040 exact=r3   # [sdk 4 XAudio glue] mixer block size 12*(max(byte+8, byte *(this+12))+3)
+824135D8 id=S824135D8 exact=r3   # [sdk 4 XAudio glue] list node byte distance from its anchor
+8240F938 id=S8240F938 exact=r1   # [sdk 4 XAudio glue] zlib inflate_trees_fixed: four out pointers from the fixed-table block
+82412810 id=S82412810 exact=r1   # [sdk 4 XAudio glue] base class constructor (vtable words, count 1, owner)
+824125A0 id=S824125A0 exact=r1   # [sdk 4 XAudio glue] voice destructor body
+82414D20 id=S82414D20 exact=r1   # [sdk 4 XAudio glue] default effect parameters
+824148D8 id=S824148D8 inexact exact=r3   # [sdk 4 XAudio glue] frame buffer size 36 + 4 * (4 + channels * frames)
+824149C0 id=S824149C0 exact=r3   # [sdk 4 XAudio glue] channel layout table lookup
+82414F08 id=S82414F08 exact=r1   # [sdk 4 XAudio glue] delay line preload 2048 groups
+82414F70 id=S82414F70 exact=r1   # [sdk 4 XAudio glue] delay line preload 64 groups
+82414FD8 id=S82414FD8 exact=r1   # [sdk 4 XAudio glue] delay line preload 16 groups
+82415040 id=S82415040 exact=r1   # [sdk 4 XAudio glue] delay line preload 256 groups
+824150A8 id=S824150A8 exact=r1   # [sdk 4 XAudio glue] delay line preload 32 groups
+82415110 id=S82415110 exact=r1   # [sdk 4 XAudio glue] delay line preload 128 groups
+82415178 id=S82415178 exact=r1   # [sdk 4 XAudio glue] delay line preload 512 groups
+82412368 id=S82412368 exact=r1,r3 calls=824125A0,__imp__sub_824125A0   # [sdk 4 XAudio glue] adjustor r3-4 to sub_824125A0
+82412370 id=S82412370 exact=r1,r3 calls=8241A4A0   # [sdk 4 XAudio glue] adjustor r3-4 to sub_8241A4A0
+82412730 id=S82412730 exact=r1,r3 calls=824127A0,__imp__sub_824127A0   # [sdk 4 XAudio glue] adjustor r3-4 to sub_824127A0
+82412B18 id=S82412B18 exact=r1,r3 calls=82412FD8,__imp__sub_82412FD8   # [sdk 4 XAudio glue] adjustor r3-4 to sub_82412FD8
+82412B20 id=S82412B20 exact=r1,r3 calls=82412FD8,__imp__sub_82412FD8   # [sdk 4 XAudio glue] adjustor r3-16 to sub_82412FD8
+82412BC8 id=S82412BC8 exact=r1,r3 calls=824172D8,__imp__sub_824172D8   # [sdk 4 XAudio glue] adjustor r3+16 to sub_824172D8
+82412BD0 id=S82412BD0 exact=r1,r3 calls=82417430   # [sdk 4 XAudio glue] adjustor r3+16 to sub_82417430
+82412BD8 id=S82412BD8 exact=r1,r3 calls=82417640,__imp__sub_82417640   # [sdk 4 XAudio glue] adjustor r3+16 to sub_82417640
+82412BE0 id=S82412BE0 exact=r1,r3 calls=82417770   # [sdk 4 XAudio glue] adjustor r3+16 to sub_82417770
+82412FB8 id=S82412FB8 exact=r1,r3 calls=82412BC8,__imp__sub_82412BC8   # [sdk 4 XAudio glue] adjustor r3-16 to sub_82412BC8
+82412FC0 id=S82412FC0 exact=r1,r3 calls=82412BD0,__imp__sub_82412BD0   # [sdk 4 XAudio glue] adjustor r3-16 to sub_82412BD0
+82412FC8 id=S82412FC8 exact=r1,r3 calls=82412BD8,__imp__sub_82412BD8   # [sdk 4 XAudio glue] adjustor r3-16 to sub_82412BD8
+82412FD0 id=S82412FD0 exact=r1,r3 calls=82412BE0,__imp__sub_82412BE0   # [sdk 4 XAudio glue] adjustor r3-16 to sub_82412BE0
+82413448 id=S82413448 exact=r1,r3 calls=82413B98,__imp__sub_82413B98   # [sdk 4 XAudio glue] adjustor r3-12 to sub_82413B98
+824148C0 id=S824148C0 exact=r1,r3 calls=82414798   # [sdk 4 XAudio glue] buffer object from the interface (this - 8) then sub_82414798
+82414D00 id=S82414D00 exact=r1,r3,r4 calls=8219A778,__imp__sub_8219A778   # [sdk 4 XAudio glue] glue to sub_8219A778
+82414D10 id=S82414D10 exact=r1,r3,r4 calls=8219A170,__imp__sub_8219A170   # [sdk 4 XAudio glue] glue to sub_8219A170
+82413C80 id=S82413C80 exact=r1,r3,r4,r5 calls=8241C248,__imp__sub_8241C248   # [sdk 4 XAudio glue] glue to sub_8241C248 with r5 = 0x82949CA0
+82414558 id=S82414558 exact=r1,r4,r5 calls=__imp__KeSetEvent   # [sdk 4 XAudio glue] KeSetEvent(r3, 0, 0)
+824143E8 id=S824143E8 exact=r1,r4 calls=82414310,__imp__sub_82414310   # [sdk 4 XAudio glue] glue to sub_82414310 with r4 = 0
+82414530 id=S82414530 exact=r1,r4,r5 calls=82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] free if not null (sub_82414D10)
+82413380 id=S82413380 exact=r1,r3 calls=8241AB50,82418B80   # [sdk 4 XAudio glue] dispatch by kind byte to sub_8241AB50 / sub_82418B80
+824133A8 id=S824133A8 exact=r1,r3 calls=8241B2F0,8241A3E0,__imp__sub_8241A3E0,__imp__sub_8241B2F0   # [sdk 4 XAudio glue] dispatch by kind byte to sub_8241B2F0 / sub_8241A3E0
+824131C0 id=S824131C0 exact=r1,r3,r4,r5,r6,r7 calls=82417938,__imp__sub_82417938   # [sdk 4 XAudio glue] copy two words, tail call sub_82417938
+8240F200 id=S8240F200 exact=r1,r3,r4 calls=8240F200   # [sdk 4 XAudio glue] tail call of a call record: fn = rec+36, arg = rec+40, passes the old r3 second (+indirect calls)
+8240FEB8 id=S8240FEB8 exact=r1,r3,r4 calls=8240FEB8   # [sdk 4 XAudio glue] delete object: vtable[0](this, 1) if this (+indirect calls)
+824145D0 id=S824145D0 exact=r1,r3 calls=824145D0   # [sdk 4 XAudio glue] vtable[1] of the object (this - 8) (+indirect calls)
+824145F0 id=S824145F0 exact=r1,r3 calls=824145F0   # [sdk 4 XAudio glue] vtable[2] of the object (this - 8) (+indirect calls)
+824126B0 id=S824126B0 exact=r1,r3,r4 calls=824126B0   # [sdk 4 XAudio glue] vtable[7](this, *(r4+8)) tail call (+indirect calls)
+82412A88 id=S82412A88 exact=r1,r3,r4 calls=82412A88   # [sdk 4 XAudio glue] SetValue by kinds (1,3) (0,2) (2,3) tail through vtable slots 10 / 8 / 12 (+indirect calls)
+824131F0 id=S824131F0 exact=r1,r3 calls=824131F0   # [sdk 4 XAudio glue] property dispatch (sub-object at +12, slots 11 / 13 / 15) (+indirect calls)
+824132B8 id=S824132B8 exact=r1,r3 calls=824132B8   # [sdk 4 XAudio glue] property dispatch with floats (slots 12 / 14 / 16) (+indirect calls)
+824103B0 id=S824103B0 exact=r1,r3 calls=82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] deleting destructor (vtable 0x820EF998, free through sub_82414D10)
+82414CA8 id=S82414CA8 exact=r1,r3 calls=82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] deleting destructor (vtable 0x820EFC40)
+824122F0 id=S824122F0 exact=r1,r3 calls=82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] deleting destructor of the adjustor-52 interface (vtable fix-up through the virtual base)
+82413B98 id=S82413B98 exact=r1,r3 calls=82417920,82414D10,__imp__sub_82414D10,__imp__sub_82417920   # [sdk 4 XAudio glue] deleting destructor of the sink object
+82413620 id=S82413620 inexact exact=r1,r3 calls=82417920,__imp__sub_82417920   # [sdk 4 XAudio glue] sink destructor (no free)
+82412FD8 id=S82412FD8 inexact exact=r1,r3 calls=824171D0   # [sdk 4 XAudio glue] sink object destructor
+82413088 id=S82413088 exact=r1,r3 calls=824171D0   # [sdk 4 XAudio glue] sink object constructor
+824133D0 id=S824133D0 inexact exact=r1 calls=824178E0,__imp__sub_824178E0   # [sdk 4 XAudio glue] voice sink constructor
+824127A0 id=S824127A0 exact=r1,r3 calls=__imp__XAudioUnregisterRenderDriverClient   # [sdk 4 XAudio glue] render client destructor
+824126C8 id=S824126C8 exact=r1,r3 calls=__imp__XAudioUnregisterRenderDriverClient,__imp__XAudioRegisterRenderDriverClient   # [sdk 4 XAudio glue] SetRenderClient: unregister / register XAudio render driver client
+82412758 id=S82412758 exact=r1,r3 calls=82414638,__imp__XAudioSubmitRenderDriverFrame,__imp__sub_82414638   # [sdk 4 XAudio glue] SubmitFrame: XAudioSubmitRenderDriverFrame(handle, third word of the buffer format)
+824124F8 id=S824124F8 exact=r1,r3 calls=82416098,824170F8,__imp__sub_82416098,__imp__sub_824170F8   # [sdk 4 XAudio glue] voice object constructor
+824125F8 id=S824125F8 exact=r1,r3 calls=824124F8,__imp__sub_824124F8   # [sdk 4 XAudio glue] CreateVoice (allocator vtable slot 5, constructor, init slot 7, release on failure) (+indirect calls)
+82413108 id=S82413108 exact=r1,r3 calls=82413088,__imp__sub_82413088   # [sdk 4 XAudio glue] CreateSink factory (+indirect calls)
+82412848 id=S82412848 exact=r1,r3 calls=82412848   # [sdk 4 XAudio glue] CreateAdaptor (20-byte reference-counted object) (+indirect calls)
+82412920 id=S82412920 exact=r1,r3 calls=82417238   # [sdk 4 XAudio glue] Init: sub_82417238 then vtable[8] (+indirect calls)
+82412988 id=S82412988 exact=r1,r3 calls=82412988   # [sdk 4 XAudio glue] SetProperty by kinds (1,3) (0,2) (2,3) through vtable slots 9 / 7 / 11 (+indirect calls)
+82413460 id=S82413460 exact=r1,r3 calls=82413460   # [sdk 4 XAudio glue] GetObjField16 through vtable[18] (+indirect calls)
+824134B0 id=S824134B0 exact=r1,r3 calls=824134B0   # [sdk 4 XAudio glue] SetObjField16 through vtable[18] (+indirect calls)
+82413500 id=S82413500 exact=r1,r3 calls=82413500   # [sdk 4 XAudio glue] GetObjField92 through vtable[18] (+indirect calls)
+82413C20 id=S82413C20 exact=r1,r3 calls=82417DB0   # [sdk 4 XAudio glue] Notify: sub_82417DB0, callback at +156 (+indirect calls)
+82414578 id=S82414578 exact=r1,r3 calls=__imp__KeWaitForSingleObject   # [sdk 4 XAudio glue] Wait: KeWaitForSingleObject with a millisecond timeout
+824144B0 id=S824144B0 exact=r1,r3 calls=82414D00,__imp__sub_82414D00   # [sdk 4 XAudio glue] list head allocation (sub_82414D00)
+82414670 id=S82414670 exact=r1,r3 calls=82414670   # [sdk 4 XAudio glue] frame buffer object constructor (allocates the samples through the allocator) (+indirect calls)
+82414930 id=S82414930 exact=r1,r3 calls=82414670,__imp__sub_82414670   # [sdk 4 XAudio glue] CreateBuffer factory (+indirect calls)
+82413C98 id=S82413C98 exact=r1 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[1] + leave (+indirect calls)
+82413D00 id=S82413D00 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[2] + leave (+indirect calls)
+82413D68 id=S82413D68 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[7](4 args) + leave (+indirect calls)
+82413DD8 id=S82413DD8 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection,82398428,8239CF20,8239A408   # [sdk 4 XAudio glue] critical section + vtable[8](4 args) + leave (+indirect calls)
+82413E48 id=S82413E48 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[9] + leave (+indirect calls)
+82413EA0 id=S82413EA0 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[10] + leave (+indirect calls)
+82413EF8 id=S82413EF8 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[12] + leave (+indirect calls)
+82413F50 id=S82413F50 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[7] of the object at +76 + leave (+indirect calls)
+82414058 id=S82414058 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[15](this, r4, 0) + leave (+indirect calls)
+824140B0 id=S824140B0 exact=r1 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[12] of the object at +76 + leave (+indirect calls)
+82414118 id=S82414118 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[13] of the object at +76 + leave (+indirect calls)
+82414170 id=S82414170 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[14] of the object at +76 + leave (+indirect calls)
+824141C8 id=S824141C8 exact=r1 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + vtable[16] of the object at +76 + leave (+indirect calls)
+82414220 id=S82414220 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section, float at +140 = f1, vtable[22] + leave (+indirect calls)
+82414298 id=S82414298 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section, vtable[22](obj at +76, f1) + leave (+indirect calls)
+82413FB0 id=S82413FB0 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,8241CA70,__imp__RtlLeaveCriticalSection,__imp__sub_8241CA70   # [sdk 4 XAudio glue] critical section + sub_8241CA70 + leave
+82414008 id=S82414008 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,8241D978,__imp__RtlLeaveCriticalSection,__imp__sub_8241D978   # [sdk 4 XAudio glue] critical section + sub_8241D978 + leave
+824143F0 id=S824143F0 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,8241D878,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section + sub_8241D878 with an out word
+82414450 id=S82414450 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,8241DE60,__imp__RtlLeaveCriticalSection,__imp__sub_8241DE60   # [sdk 4 XAudio glue] critical section + sub_8241DE60 with an out word
+82414310 id=S82414310 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] critical section: object at 0x82949CA0 vtable[1], else first non-null entry of the table at 0x82511C50 (+indirect calls)
+82413878 id=S82413878 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Update under the spin lock (vtable[17](this, 3, 3) / (6, 2)) (+indirect calls)
+82413AA8 id=S82413AA8 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Flush under the spin lock (vtable[17](this, 8, 8)) (+indirect calls)
+82413978 id=S82413978 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Command under the spin lock (vtable[17](this, 4, 4) / (87, 0)) (+indirect calls)
+824137B0 id=S824137B0 exact=r1 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] SetFlags(mask, value) under the spin lock
+82413678 id=S82413678 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Dequeue under the spin lock
+82414AE0 id=S82414AE0 exact=r1 calls=__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__KeRaiseIrqlToDpcLevel,__imp__KeTryToAcquireSpinLockAtRaisedIrql,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__RtlEnterCriticalSection,__imp__RtlLeaveCriticalSection,__imp__RtlTryEnterCriticalSection   # [sdk 4 XAudio glue] library lock command entry (spin lock take / try / release, critical section enter / try / leave)
+8240FE60 id=S8240FE60 inexact exact=r1,r3 calls=8240FE60   # [sdk 4 XAudio glue] Release: count at +4, destructor slot 3 at zero (+indirect calls)
+82412B40 id=S82412B40 exact=r1,r3 calls=82412B40   # [sdk 4 XAudio glue] Release of the interface at +4 (+indirect calls)
+82410110 id=S82410110 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,824151E8,82416F90,82414D20,82415200,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__sub_82414D20   # [sdk 4 XAudio glue] SetEffectParameter(kind): effect object under the spin lock (sub_82414D20 defaults, record conversion, 82415200 / 82416F90 / 824151E8)
+82412378 id=S82412378 exact=r1,r3 calls=82414638,824148C0,824151E0,823C13D8,82410420,__imp__sub_82414638,__imp__sub_824148C0   # [sdk 4 XAudio glue] reverb wrapper: formats, input mode, pointer sets, timestamp counters around sub_82410420
+8240F220 id=S8240F220 exact=r3   # [sdk 4 XAudio glue] zlib huft_build (Huffman decoding tables; red-zone work arrays, entry pad bytes read from r1-366)
+8240FAC8 id=S8240FAC8 exact=r3   # [sdk 4 XAudio glue] zlib inflate_fast (the fast decode loop for literals and matches)
+8240F698 id=S8240F698 exact=r1,r3 calls=8240F220,__imp__sub_8240F220   # [sdk 4 XAudio glue] zlib inflate_trees_bits (19-code table: zalloc / huft_build / messages / zfree) (+indirect calls)
+8240F778 id=S8240F778 exact=r1,r3 calls=8240F220,__imp__sub_8240F220   # [sdk 4 XAudio glue] zlib inflate_trees_dynamic (literal/length + distance tables through huft_build) (+indirect calls)
+8240F968 id=S8240F968 exact=r1,r3 calls=824788D0   # [sdk 4 XAudio glue] zlib inflate_flush (window to next_out in two pieces, check function, memcpy) (+indirect calls)
+8241B728 id=S8241B728 exact=r1,r3 calls=__imp__RtlEnterCriticalSection,8241B3E8,__imp__XAudioGetVoiceCategoryVolumeChangeMask,__imp__XAudioGetVoiceCategoryVolume,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__RtlLeaveCriticalSection,8241DA20,8242DF98,8242C8B8   # [sdk 4 XAudio glue] voice-list pass of the engine (critical section + spin lock): category volumes, vtable[17] visits of the item lists (+indirect calls)
+8241CBC0 id=S8241CBC0 exact=r1,r3 calls=8242E230,8242D818,8242E558,8242EAB8,82412BF8,8241AC98,8243B6F8,8239DBF8,8239E4D0   # [sdk 4 XAudio glue] voice Start step: vtable[22], sub_8242E230, sub_8242D818, vtable[9], sub_8242E558 (+indirect calls)
+8241DA20 id=S8241DA20 exact=r1,r3 calls=8242DF98,82414798,82412BF8,8241CBC0,8242C668,8241AC98,8243B6F8,8239DBF8,8239E4D0   # [sdk 4 XAudio glue] refresh: sub_8242DF98 then sub_82414798 on the sink at this+32 - 8
+8241A4C0 id=S8241A4C0 exact=r3   # [sdk 4 XAudio glue] GetByte168(this, out): *out = byte at this+168
+82419730 id=S82419730 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,82414638,824148C0,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__XMAGetOutputBufferWriteOffset,__imp__XMAGetOutputBufferReadOffset,__imp__XMAIsOutputBufferValid,82478FF0,8241F0C8,82417F88,82418BD8,__imp__sub_82414638,__imp__sub_824148C0   # [sdk 4 XAudio glue] decoder stream update: format set-up, XMA buffer rings, sub_8241F0C8 / sub_82417F88 per voice, sub_82418BD8, gain latch (+indirect calls)
+82417770 id=S82417770 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] SetValues: byte-indexed float table copy under the spin lock
+8241AC98 id=S8241AC98 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,82414610,82414798,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,82478FF0,8241F0C8   # [sdk 4 XAudio glue] single-voice stream update: format set-up, item queue (callback at +176 / vtable[19]), sub_8241F0C8, gain latch (+indirect calls)
+82418BD8 id=S82418BD8 exact=r1,r3 calls=__imp__XMAIsInputBuffer0Valid,__imp__XMAIsInputBuffer1Valid,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__XMADisableContext,__imp__XMABlockWhileInUse,__imp__XMAInitializeContext,__imp__XMASetOutputBufferValid,__imp__XMASetInputBuffer0,__imp__XMASetInputBuffer0Valid,__imp__XMASetLoopData,__imp__XMASetInputBuffer1,__imp__XMASetInputBuffer1Valid,__imp__XMAEnableContext   # [sdk 4 XAudio glue] XMA input-buffer manager: queue item states 0/1/2/4, contexts disabled / initialised / enabled (+indirect calls)
+824172D8 id=S824172D8 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] GetValues(this, buf, fill, sizeOut): under the spin lock, with n = byte(this+4): when fill (r5) is zero the ...
+82417430 id=S82417430 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] SetValues2(this, desc): under the spin lock; desc == null: byte(this+4) = 0, byte(this+13) = 0
+82417640 id=S82417640 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] GetValues3(this, desc): under the spin lock, for each of the n = byte(desc+0) entries of 8 bytes at the table ...
+82417F88 id=S82417F88 exact=r1,r3 calls=__imp__XMAGetOutputBufferReadOffset,__imp__XMADisableContext,__imp__XMASetOutputBufferReadOffset,__imp__XMAGetOutputBufferWriteOffset,__imp__XMASetOutputBufferValid,__imp__XMAIsInputBuffer0Valid,__imp__XMAIsInputBuffer1Valid,__imp__XMAEnableContext   # [sdk 4 XAudio glue] UpdateVoice(this, index, flush): the XMA context of voice `index` (record of 112 bytes at this->180): its ...
+82418118 id=S82418118 exact=r1,r3 calls=__imp__XMADisableContext,__imp__XMABlockWhileInUse,__imp__XMASetInputBufferReadOffset,__imp__XMAEnableContext   # [sdk 4 XAudio glue] SetPosition(this, record): the 12 words of the record are copied to this+116; when the stream is running ...
+824184C8 id=S824184C8 exact=r3   # [sdk 4 XAudio glue] GetInfo(this, out, outByte): when out is not null the 14 words at (this+16)+32 are copied to it (word by ...
+82418558 id=S82418558 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] SetGain(this, f1) under the spin lock: the float f1 is stored (as a single) at this+108 (8241A610 also at ...
+8241A610 id=S8241A610 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] SetGain(this, f1) under the spin lock: the float f1 is stored (as a single) at this+108 (8241A610 also at ...
+8241C388 id=S8241C388 exact=r3   # [sdk 4 XAudio glue] LookupEntry(this, id): entries of 8 bytes: ids 0..127 in the table this->12 (count this+8), ids 128..255 in ...
+8241C6F0 id=S8241C6F0 exact=r3   # [sdk 4 XAudio glue] ClearEntries(this, list): for each of the n = byte(list+0) ids (bytes at list->4, an id is 128 and above) ...
+8241C768 id=S8241C768 exact=r3   # [sdk 4 XAudio glue] DescriptorBytes(p): 0 for null; with d = *p (0 stays 0) the largest (byte-1 field + 1) over the d.n entries ...
+8241CA08 id=S8241CA08 exact=r3   # [sdk 4 XAudio glue] DescribeFormat(src, out): out.b1 = (src.b0 == 3 ? the sum of the bytes at src+12+8*i over the n = byte(src+4) ...
+8241DA88 id=S8241DA88 exact=r1   # [sdk 4 XAudio glue] GetFormatRecord(this, out): a 32-byte record: zeroed, out.b1 = byte(this+1), out.w4 = 48000, out.w8 = ...
+8241DF70 id=S8241DF70 exact=r3   # [sdk 4 XAudio glue] NextPrime(n): 1 for n <= 1, 9973 for n >= 9973, else the entry of the table of 1230 primes at 0x820F0CD0 ...
+8241D138 id=S8241D138 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Dequeue(this, now): under the spin lock
+8241D598 id=S8241D598 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Enqueue(this): under the spin lock: a failed object (bit 0 of +61) returns 0x8000FFFF; a not yet queued one ...
+82418080 id=S82418080 exact=r1,r3 calls=82417B40   # [sdk 4 XAudio glue] tail-like glue: when the word at desc+8 is not a plain index (above 254 and not 0xFFFFFFFF) the 22-word ...
+82418510 id=S82418510 exact=r1,r3 calls=82417AC0,__imp__sub_82417AC0   # [sdk 4 XAudio glue] Init(this): sub_82417AC0(this+16); when it succeeds (not negative) the halfwords at this+104 and +106 are set ...
+8241A5B0 id=S8241A5B0 exact=r1,r3 calls=82417AC0,__imp__sub_82417AC0   # [sdk 4 XAudio glue] Init(this): sub_82417AC0(this+16); when it succeeds this+106 = 1 and this+104 = table[byte(this+192)] * ...
+824178E0 id=S824178E0 inexact exact=r1,r3 calls=8241E168,__imp__sub_8241E168   # [sdk 4 XAudio glue] constructor: the vtable word of this = 0x820F09A0, sub_8241E168(this+4) (two list heads); returns (the result ...
+82417938 id=S82417938 exact=r1,r3,r4,r5 calls=8241E0A8   # [sdk 4 XAudio glue] Init(this, src, a, b): the 14 words at src are copied to this+32; this+92 = the float at 0x8200084C (1.0), ...
+8241E070 id=S8241E070 inexact exact=r1,r3 calls=8241DFE8,__imp__sub_8241DFE8   # [sdk 4 XAudio glue] destructor body: sub_8241DFE8(this+12), sub_8241DFE8(this); returns the last result
+8241A558 id=S8241A558 inexact exact=r1,r3 calls=82413620,__imp__sub_82413620   # [sdk 4 XAudio glue] destructor body of the sink object: the vtable words of this (0x820F0B50), this+4 (0x820F0B28) and this+16 ...
+8241C8E0 id=S8241C8E0 exact=r1,r3 calls=82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] destructor body: the vtable word = 0x820F0BEC; when the word at this+20 is not null it is freed ...
+8241C950 id=S8241C950 inexact exact=r1,r3 calls=8241C768,__imp__sub_8241C768   # [sdk 4 XAudio glue] GetSize(this, out): *out = sub_8241C768(this) + 24; returns 0
+82417238 id=S82417238 exact=r1,r3 calls=82417238   # [sdk 4 XAudio glue] Init(this, n, desc, allocator): the byte this+12 = max(n & 0xFF, byte(desc+0)) (desc may be null: n); when it ... (+indirect calls)
+824179A8 id=S824179A8 exact=r1,r3 calls=824179A8   # [sdk 4 XAudio glue] Reset(this): E_UNEXPECTED (0x8000FFFF) when bit 0 of the byte this+152 is set; else vtable[19](this, 0, ... (+indirect calls)
+824183C8 id=S824183C8 exact=r1,r3 calls=824183C8   # [sdk 4 XAudio glue] through the object at this+16's vtable[18](obj, &record) (the record at r1+80 receives an object pointer p): ... (+indirect calls)
+82418420 id=S82418420 exact=r1,r3 calls=82418420   # [sdk 4 XAudio glue] through the object at this+16's vtable[18](obj, &record) (the record at r1+80 receives an object pointer p): ... (+indirect calls)
+82418470 id=S82418470 exact=r1,r3 calls=82418470   # [sdk 4 XAudio glue] through the object at this+16's vtable[18](obj, &record) (the record at r1+80 receives an object pointer p): ... (+indirect calls)
+82418650 id=S82418650 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,8247A498,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] SetRate(this, f1) under the spin lock: the float f1 (a single) at this+112; for each voice record (112 bytes ...
+82418A68 id=S82418A68 exact=r1,r3 calls=__imp__XMAReleaseContext,__imp__XMACreateContext,824179A8   # [sdk 4 XAudio glue] Teardown(this): when bit 0 of the flags word this+200 is set it is cleared; every voice's XMA context (the ...
+8241A3E0 id=S8241A3E0 exact=r1,r3 calls=82419620   # [sdk 4 XAudio glue] CreateObject(this, allocator, out): block = allocator vtable[5](allocator, 260) (none: E_OUTOFMEMORY); obj = ... (+indirect calls)
+8241AA60 id=S8241AA60 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Flush(this) under the spin lock: when the list at (this+16)+4 holds an element, vtable[17](this+16, 8, 8) of ... (+indirect calls)
+8241B360 id=S8241B360 exact=r1,r3 calls=8241B360   # [sdk 4 XAudio glue] deleting-release glue: o = the word at this+8; (o: vtable[0](o)); this->vtable[0](this, 1); (o: ... (+indirect calls)
+8241B640 id=S8241B640 exact=r1,r3 calls=8241C950,824148D8,__imp__sub_824148D8,__imp__sub_8241C950   # [sdk 4 XAudio glue] GetBufferSize(this, out): a record {word(this+4) or 0x820EFB88} at r1+80 goes to sub_8241C950 (size at ...
+8241C160 id=S8241C160 exact=r1,r3 calls=8241C160   # [sdk 4 XAudio glue] constructor of the engine object (this = r3, r4 = an optional interface it keeps at this+8 and references ... (+indirect calls)
+8241C7C8 id=S8241C7C8 exact=r1,r3 calls=8241C7C8   # [sdk 4 XAudio glue] constructor from a descriptor record: vtable word 0x820F0BEC, count 1; the descriptor d = *r4 (n = byte(d+0) ... (+indirect calls)
+8241CA70 id=S8241CA70 exact=r1,r3 calls=8241CA70   # [sdk 4 XAudio glue] Release2(this): vtable[15](this, 1, 0); when it does not fail and the word at this+76 is set, that object's ... (+indirect calls)
+8241CAD8 id=S8241CAD8 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] GetFlags(this, out) under the spin lock: the object at this+76 gets vtable[9](obj, &record at r1+80); on ... (+indirect calls)
+8241CCE8 id=S8241CCE8 inexact exact=r1,r3 calls=8241CA08,__imp__sub_8241CA08   # [sdk 4 XAudio glue] GetFormat(this, out): the 32-byte record out is zeroed, sub_8241CA08(this, out) fills its first fields; ...
+82416F90 id=S82416F90 exact=r1,r3 calls=82414D20,82416CC0,82415200,__imp__sub_82414D20   # [sdk 4 XAudio glue] SetEffectParameter(this, kind, data): kind 0..12 copies a part of the parameter block `data` into this+4..: ...
+824170F8 id=S824170F8 inexact exact=r1,r3 calls=82416098,__imp__sub_82416098   # [sdk 4 XAudio glue] constructor of the effect parameter block: when r4 is set the vtable word = 0x820F0978 and ...
+824182B8 id=S824182B8 exact=r1,r3 calls=__imp__XMAReleaseContext,82414D10,82413620,__imp__sub_82413620,__imp__sub_82414D10   # [sdk 4 XAudio glue] destructor body of the stream object: the vtable words of this (0x820F0A68), this+4 (0x820F0A40) and this+16 ...
+8241D470 id=S8241D470 exact=r1,r3 calls=8242D2A8,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__sub_8242D2A8   # [sdk 4 XAudio glue] constructor body of a voice object: sub_8242D2A8(this), vtable word = 0x820F0C18, the float at this+140 = the ...
+8241D7B8 id=S8241D7B8 exact=r1,r3 calls=8241D138,8242E558   # [sdk 4 XAudio glue] Stop(this, flags, now): sub_8241D138(this, now) must return E_ABORT (0x80004004); then, when the object at ... (+indirect calls)
+8241D978 id=S8241D978 exact=r1,r3 calls=8241D598,8241D138,8242E338,__imp__sub_8241D598,__imp__sub_8242E338   # [sdk 4 XAudio glue] Close(this, flags, arg): bit 0 of flags: sub_8241D598(this, arg) and return its result (+indirect calls)
+8241D878 id=S8241D878 exact=r1,r3 calls=8241CD88,8242D1F8,8241D470,8241D028,__imp__sub_8242D1F8   # [sdk 4 XAudio glue] CreateVoice(this, arg, out): sub_8241CD88(this, &record at r1+80, out) fills a record whose word is the base ... (+indirect calls)
+8241DFE8 id=S8241DFE8 inexact exact=r1,r3 calls=824135D8,__imp__sub_824135D8   # [sdk 4 XAudio glue] DrainList(this): sub_824135D8(this, 0, 1) returns the next list node's offset (0: none); while one is ...
+8241E0A8 id=S8241E0A8 exact=r1,r3 calls=8241E0A8   # [sdk 4 XAudio glue] InitPool(this, n, allocator): n = r4 & 0xFF; when it is not zero this+24 = allocator vtable[5](allocator, 100 ... (+indirect calls)
+8241DB08 id=S8241DB08 exact=r1,r3 calls=8242D2E8,824148C0,__imp__sub_824148C0,__imp__sub_8242D2E8   # [sdk 4 XAudio glue] Refresh(this, rec): a record at r1+80 (byte 0 = 0, byte 1 = byte(rec+1), word 4 = 48000) goes to ...
+8241DCB8 id=S8241DCB8 exact=r1,r3 calls=8241DA88,8242D3F0,824148C0,__imp__sub_824148C0,__imp__sub_8241DA88   # [sdk 4 XAudio glue] Refresh2(this, src): the format record of sub_8241DA88(src) at r1+80 goes to sub_8242D3F0(this, record); when ...
+8241D028 id=S8241D028 exact=r1,r3 calls=8241CCE8,8242D3F0,8242DDA8,__imp__sub_8241CCE8,__imp__sub_8242DDA8   # [sdk 4 XAudio glue] Init(this, src): the 14 words at src are copied to this+84, byte(this+144) = byte(src+56); the format record ...
+8241CD88 id=S8241CD88 exact=r1,r3 calls=8241CCE8,8242D338,8241C348,__imp__sub_8241CCE8   # [sdk 4 XAudio glue] SumSize(this, out): the engine's object e = word(engine+20); the format record of sub_8241CCE8(this) (r1+96) ...
+8241CE80 id=S8241CE80 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,8242D6B0,__imp__sub_8242D6B0   # [sdk 4 XAudio glue] destructor body of the voice object: vtable word 0x820F0C18; the static vtable's slot 15 (the word at ... (+indirect calls)
+8241DB80 id=S8241DB80 exact=r1,r3 calls=8242E558,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,8242D6B0,__imp__sub_8242D6B0   # [sdk 4 XAudio glue] destructor body of the source object: vtable word 0x820F0C78; sub_8242E558(this, 1, 0); under the spin lock ...
+8241DD20 id=S8241DD20 exact=r1,r3 calls=8242D2A8,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__sub_8242D2A8   # [sdk 4 XAudio glue] constructor body of the source object: sub_8242D2A8(this, a, 1), vtable word 0x820F0C78, byte(this+76) = ...
+8241DE60 id=S8241DE60 exact=r1,r3 calls=8241DA88,8242D338,8242D1F8,8241DD20,8241DCB8,__imp__sub_8241DA88,__imp__sub_8241DCB8,__imp__sub_8241DD20,__imp__sub_8242D1F8   # [sdk 4 XAudio glue] CreateSource(this, arg, out): the same sequence as 8241D878 with the format record of sub_8241DA88(this) ... (+indirect calls)
+8241B3E8 id=S8241B3E8 exact=r1 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] RunCallbacks(this, sel): the eight (function, argument) pairs at this + 92 + 64 * (sel & 0xFF): for each, ... (+indirect calls)
+82417B40 id=S82417B40 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Queue(this, desc, flag): under the spin lock the first free element (the list at this+16, element = node - ... (+indirect calls)
+82417DB0 id=S82417DB0 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Release(this, elem) under the spin lock: elem == 0 means the first element of the list at this+4 (none: 0 is ... (+indirect calls)
+82419308 id=S82419308 exact=r1,r3 calls=__imp__XMACreateContext,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Start(this): when bit 1 of the byte this+192 is set bit 0 of the flags word this+200 is cleared and the XMA ... (+indirect calls)
+82419468 id=S82419468 exact=r1,r3 calls=__imp__XMAReleaseContext,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Command(this, flags): with bit 0 of flags set and bit 1 of the byte this+192 set, bit 0 of the flags word ... (+indirect calls)
+82419620 id=S82419620 exact=r1,r3 calls=824133D0,824131C0,__imp__sub_824131C0,__imp__sub_824133D0   # [sdk 4 XAudio glue] constructor of the stream object (this, desc, allocator): sub_824133D0(this+4); the vtable words this = ... (+indirect calls)
+8241A6D0 id=S8241A6D0 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,8247A498,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] SetRate(this, f1) under the spin lock (the single-voice form of 82418650): the float f1 (a single) at ...
+8241A830 id=S8241A830 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Update(this) under the spin lock: the sub-object this+16 is asked vtable[17](sub, 3, 3) when bit 0 of its ... (+indirect calls)
+8241A930 id=S8241A930 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Command(this, flags) under the spin lock, the single-voice form of 82419468's second half: the sub-object ... (+indirect calls)
+8241AB78 id=S8241AB78 exact=r1,r3 calls=824133D0,824131C0,8247A498,__imp__sub_824131C0,__imp__sub_824133D0   # [sdk 4 XAudio glue] constructor of the single-voice stream object (this, desc, allocator): sub_824133D0(this+4); the vtable words ...
+8241C248 id=S8241C248 exact=r1,r3 calls=8241B640,8242D1F8,8241C160,8241BF80,__imp__sub_8241B640,__imp__sub_8241BF80,__imp__sub_8241C160,__imp__sub_8242D1F8   # [sdk 4 XAudio glue] CreateEngine(this, arg, out): the same sequence as 8241D878 with sub_8241B640(this, &r1+80) (size record), ... (+indirect calls)
+8241C4E0 id=S8241C4E0 exact=r1,r3 calls=82414D00,824788D0,82414D10,__imp__sub_82414D00,__imp__sub_82414D10   # [sdk 4 XAudio glue] AddEntries(this, desc): a table of up to 128 entries of 8 bytes (this+20 = the table, this+16 = its size; an ...
+8241BF80 id=S8241BF80 exact=r1,r3 calls=82414930,8241C990,8242CC78,__imp__sub_82414930,__imp__sub_8241C990,__imp__sub_8242CC78   # [sdk 4 XAudio glue] Init(this, desc): byte(this+68) = n = byte(desc+1); when n is not zero a table of n records of 24 bytes (+ a ... (+indirect calls)
+824187A8 id=S824187A8 exact=r1,r3 calls=82414D00,8247A498,__imp__XMACreateContext,__imp__sub_82414D00   # [sdk 4 XAudio glue] AllocateBuffers(this): for each of the n = byte(this+52) voice records (112 bytes at this->180) the ring size ...
+8241BB70 id=S8241BB70 exact=r1 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,824135D8,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,824145F0,8241DFE8,__imp__sub_824135D8,__imp__sub_8241DFE8   # [sdk 4 XAudio glue] destructor body of the engine object: vtable word 0x820F0BD8; the object chain at this+24 -> +68 gets ... (+indirect calls)
+824171E0 id=S824171E0 exact=r1,r3 calls=82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] deleting destructors (r4 bit 0: free the object)
+82417A50 id=S82417A50 exact=r1,r3 calls=8241E070,82414D10,__imp__sub_8241E070,__imp__sub_82414D10   # [sdk 4 XAudio glue] deleting destructors (r4 bit 0: free the object)
+8241B5A8 id=S8241B5A8 exact=r1,r3 calls=82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] deleting destructors (r4 bit 0: free the object) (+indirect calls)
+82417AC0 id=S82417AC0 exact=r1,r3,r4,f1 calls=82417AC0   # [sdk 4 XAudio glue] SetFormat(this, src, flag): E_UNEXPECTED (0x8000FFFF) when bit 0 of the byte this+152 is set or the list at ... (+indirect calls)
+8241C420 id=S8241C420 exact=r1,r3 calls=8241C388,__imp__sub_8241C388   # [sdk 4 XAudio glue] Dispatch(this, record, a [, b]): the entry for the id byte at record+0 (sub_8241C388); none: E_NOTIMPL ... (+indirect calls)
+8241C488 id=S8241C488 exact=r1,r3 calls=8241C388,__imp__sub_8241C388   # [sdk 4 XAudio glue] Dispatch(this, record, a [, b]): the entry for the id byte at record+0 (sub_8241C388); none: E_NOTIMPL ... (+indirect calls)
+8241CC98 id=S8241CC98 exact=r1,r3,f1 calls=8241CC98   # [sdk 4 XAudio glue] SetEffective(this): the object at this+76 gets vtable[20](obj, f1 = gain(this+140) * scale), scale = the ... (+indirect calls)
+8241B2F0 id=S8241B2F0 exact=r1,r3 calls=8241AB78   # [sdk 4 XAudio glue] CreateObject(this, allocator, out): the allocator's vtable[5](allocator, size) (268 / 24 bytes) must return a ... (+indirect calls)
+8241C990 id=S8241C990 exact=r1,r3 calls=8241C7C8,__imp__sub_8241C7C8   # [sdk 4 XAudio glue] CreateObject(this, allocator, out): the allocator's vtable[5](allocator, size) (268 / 24 bytes) must return a ... (+indirect calls)
+824171D0 id=S824171D0 exact=r1   # [sdk 4 XAudio glue] sets the vtable word of this (0x820F0980)
+824180E8 id=S824180E8 exact=r3   # [sdk 4 XAudio glue] GetRecord48(this, out): the 12 words at this+116 are copied to out (in order, word by word); returns 0
+824183A0 id=S824183A0 exact=r3   # [sdk 4 XAudio glue] FillDescriptor(out): out.b0 = 4, out.h2 = the halfword at 0x820F0998, out.b4 = 0; returns 0
+82418B80 id=S82418B80 exact=r3   # [sdk 4 XAudio glue] GetSize(this, out): *out = 260 + 100 * byte(this+64) + 112 * byte(this+12); returns 0
+8241A4A0 id=S8241A4A0 exact=r3   # [sdk 4 XAudio glue] GetWord12(this, out): *out = word at this+12; returns 0
+8241A4D0 id=S8241A4D0 exact=r3   # [sdk 4 XAudio glue] GetFloat108(this, out): the float at this+108 copied to *out (a signalling NaN quieted); returns 0
+8241A4E0 id=S8241A4E0 exact=r3   # [sdk 4 XAudio glue] GetFloat112(this, out): the float at this+112 copied to *out (a signalling NaN quieted); returns 0
+8241A4F0 id=S8241A4F0 exact=r3   # [sdk 4 XAudio glue] GetFrames(this, out): *out = halfword(this+104) * word(this+116) (low 32 bits); returns 0
+8241A510 id=S8241A510 inexact exact=r3   # [sdk 4 XAudio glue] SetFrames(this, *in): word(this+116) = *in / halfword(this+104) (unsigned); a zero divisor traps in the ...
+8241A530 id=S8241A530 exact=r3   # [sdk 4 XAudio glue] GetWord164(this, out): *out = word at this+164; returns 0
+8241A540 id=S8241A540 exact=r1,r3   # [sdk 4 XAudio glue] GetSelf(this, out): *out = this; r3 unchanged
+8241AB50 id=S8241AB50 exact=r3   # [sdk 4 XAudio glue] GetSize268(this, out): *out = 268 + 100 * byte(this+64); returns 0
+8241C408 id=S8241C408 exact=r3   # [sdk 4 XAudio glue] AddRef: the count word at this+4 incremented; returns the new count
+8241CFD8 id=S8241CFD8 exact=r3   # [sdk 4 XAudio glue] GetWord48(this, out): *out = word at this+48; returns 0
+8241CFE8 id=S8241CFE8 exact=r3   # [sdk 4 XAudio glue] GetByte12(this, out): *out = byte at this+12; returns 0
+8241CFF8 id=S8241CFF8 exact=r3   # [sdk 4 XAudio glue] GetWords52(this, out): the two words at this+52 copied to out (word by word); returns 0
+8241D018 id=S8241D018 exact=r3   # [sdk 4 XAudio glue] returns E_FAIL (0x80004005)
+8241DCA0 id=S8241DCA0 exact=r3   # [sdk 4 XAudio glue] GetByte61(this, out): *out = byte at this+61; returns 0
+8241E168 id=S8241E168 exact=r1   # [sdk 4 XAudio glue] initialises two circular list heads: this (links to itself, +8 = 0) and this+12 (links to itself, +8 = 0)
+82417920 id=S82417920 inexact exact=r1,r3 calls=8241E070,__imp__sub_8241E070   # [sdk 4 XAudio glue] sets the vtable word of this (0x820F09A0), then tail call sub_8241E070(this+4)
+8241DCB0 id=S8241DCB0 exact=r1,r3,r4,r5 calls=8242D750   # [sdk 4 XAudio glue] tail call of sub_8242D750 (arguments untouched)
+82418BA8 id=S82418BA8 exact=r1,r3 calls=824182B8   # [sdk 4 XAudio glue] calls sub_824182B8(this) and returns this (a frame of 96)
+8241C218 id=S8241C218 exact=r1,r3 calls=8241BB70,__imp__sub_8241BB70   # [sdk 4 XAudio glue] calls sub_8241BB70(this) and returns this (a frame of 96)
+8241D568 id=S8241D568 exact=r1,r3 calls=8241CE80   # [sdk 4 XAudio glue] calls sub_8241CE80(this) and returns this (a frame of 96)
+8241DE30 id=S8241DE30 exact=r1,r3 calls=8241DB80,__imp__sub_8241DB80   # [sdk 4 XAudio glue] calls sub_8241DB80(this) and returns this (a frame of 96)
+8241C348 id=S8241C348 exact=r1,r3 calls=8241C348   # [sdk 4 XAudio glue] calls vtable[5] of the object at this - 8 (the original reads the vtable at address 0 for a null this: ... (+indirect calls)
+8241C368 id=S8241C368 exact=r1,r3 calls=8241C368   # [sdk 4 XAudio glue] calls vtable[6] of the object at this - 8 (the original reads the vtable at address 0 for a null this: ... (+indirect calls)
+82418388 id=S82418388 exact=r1,r3,r4,r5 calls=82418BA8,__imp__sub_82418BA8   # [sdk 4 XAudio glue] adjustor r3-4, tail call of sub_82418BA8
+82418390 id=S82418390 exact=r1,r3,r4,r5 calls=82418BA8,__imp__sub_82418BA8   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82418BA8
+82418398 id=S82418398 exact=r1,r3,r4,r5 calls=82418080,__imp__sub_82418080   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82418080
+82418B28 id=S82418B28 exact=r1,r3,r4,r5 calls=82418A68,__imp__sub_82418A68   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82418A68
+82418B30 id=S82418B30 exact=r1,r3,r4,r5 calls=824183C8,__imp__sub_824183C8   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_824183C8
+82418B38 id=S82418B38 exact=r1,r3,r4,r5 calls=82418420,__imp__sub_82418420   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82418420
+82418B40 id=S82418B40 exact=r1,r3,r4,r5 calls=82418470,__imp__sub_82418470   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82418470
+82418B50 id=S82418B50 exact=r1,r3,r4,r5 calls=824184C8,__imp__sub_824184C8   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_824184C8
+82418B58 id=S82418B58 exact=r1,r3,r4,r5 calls=82418510,__imp__sub_82418510   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82418510
+82418B68 id=S82418B68 exact=r1,r3,r4,r5 calls=82418558   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82418558
+82418B78 id=S82418B78 exact=r1,r3,r4,r5 calls=82418650   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82418650
+82419608 id=S82419608 exact=r1,r3,r4,r5 calls=82419308,__imp__sub_82419308   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82419308
+82419610 id=S82419610 exact=r1,r3,r4,r5 calls=82419468   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_82419468
+82419618 id=S82419618 exact=r1,r3,r4,r5 calls=8241AA60,__imp__sub_8241AA60   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_8241AA60
+8241A490 id=S8241A490 inexact exact=r1,r3,r4,r5 calls=8241A558,__imp__sub_8241A558   # [sdk 4 XAudio glue] adjustor r3-4, tail call of sub_8241A558
+8241A498 id=S8241A498 exact=r1,r3,r4,r5 calls=8241A558,__imp__sub_8241A558   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_8241A558
+8241A4B0 id=S8241A4B0 exact=r1,r3,r4,r5 calls=82417B40   # [sdk 4 XAudio glue] adjustor r3+16, tail call of sub_82417B40
+8241A4B8 id=S8241A4B8 exact=r1,r3,r4,r5 calls=824179A8   # [sdk 4 XAudio glue] adjustor r3+16, tail call of sub_824179A8
+8241A548 id=S8241A548 exact=r1,r3,r4,r5 calls=824131F0,__imp__sub_824131F0   # [sdk 4 XAudio glue] adjustor r3+4, tail call of sub_824131F0
+8241A550 id=S8241A550 exact=r1,r3,r4,r5 calls=824132B8,__imp__sub_824132B8   # [sdk 4 XAudio glue] adjustor r3+4, tail call of sub_824132B8
+8241A7E8 id=S8241A7E8 exact=r1,r3,r4,r5 calls=82412B40,__imp__sub_82412B40   # [sdk 4 XAudio glue] adjustor r3-4, tail call of sub_82412B40
+8241A7F8 id=S8241A7F8 exact=r1,r3,r4,r5 calls=8241A548,__imp__sub_8241A548   # [sdk 4 XAudio glue] adjustor r3-4, tail call of sub_8241A548
+8241A800 id=S8241A800 exact=r1,r3,r4,r5 calls=8241A550,__imp__sub_8241A550   # [sdk 4 XAudio glue] adjustor r3-4, tail call of sub_8241A550
+8241A808 id=S8241A808 exact=r1,r3,r4,r5 calls=8241A4B0,__imp__sub_8241A4B0   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_8241A4B0
+8241A810 id=S8241A810 exact=r1,r3,r4,r5 calls=8241A4B8,__imp__sub_8241A4B8   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_8241A4B8
+8241A818 id=S8241A818 exact=r1,r3,r4,r5 calls=8241A5B0,__imp__sub_8241A5B0   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_8241A5B0
+8241A820 id=S8241A820 exact=r1,r3,r4,r5 calls=8241A610   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_8241A610
+8241A828 id=S8241A828 exact=r1,r3,r4,r5 calls=8241A6D0   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_8241A6D0
+8241AB68 id=S8241AB68 exact=r1,r3,r4,r5 calls=8241A830,__imp__sub_8241A830   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_8241A830
+8241AB70 id=S8241AB70 exact=r1,r3,r4,r5 calls=8241A930,__imp__sub_8241A930   # [sdk 4 XAudio glue] adjustor r3-16, tail call of sub_8241A930
+82418B48 id=S82418B48 exact=r3 calls=8241A4C0   # [sdk 4 XAudio glue] adjustor r3-16, then the body of sub_8241A4C0 (inlined): *out = byte at (this-16)+168; returns 0
+82418B60 id=S82418B60 exact=r3 calls=8241A4D0   # [sdk 4 XAudio glue] adjustor r3-16, then the body of sub_8241A4D0 (inlined): the float at (this-16)+108 copied to *out; returns 0
+82418B70 id=S82418B70 exact=r3 calls=8241A4E0   # [sdk 4 XAudio glue] adjustor r3-16, then the body of sub_8241A4E0 (inlined): the float at (this-16)+112 copied to *out; returns 0
+8241A7F0 id=S8241A7F0 exact=r3 calls=824183A0   # [sdk 4 XAudio glue] adjustor r3-4, then the body of sub_824183A0 (inlined): FillDescriptor-4
+8241A7E0 id=S8241A7E0 exact=r3 calls=82412B28   # [sdk 4 XAudio glue] adjustor r3-4, then the body of sub_82412B28 (inlined): AddRef of the interface at +4: the word at (this-4)+8 ...
+8242D818 id=S8242D818 exact=r1,r3 calls=8242EAB8,__imp__sub_8242EAB8,82412BF8,8241AC98,8243B6F8,8239DBF8,8239E4D0   # [sdk 4 XAudio glue] for each of the entries of the array at this+72 (byte count at this+69, entries of 12 bytes), after sub_8242EAB8(this, r4) returned a result >= 0 (+in
+8242C668 id=S8242C668 exact=r1,r3 calls=8242EAB8,__imp__sub_8242EAB8   # [sdk 4 XAudio glue] r = sub_8242EAB8(this, r4); if r >= 0: the sub-object at this+68, vtable slot 6 (offset 24) called as (obj, *(r4), 0); returns that result, else r. (+
+8242CE10 id=S8242CE10 exact=r1,r3 calls=8242CE10   # [sdk 4 XAudio glue] a bump allocation out of a buffer: n = (r4 + 3) & ~3; if n > this->vtable[4](this) (the free size) returns 0, else the cursor at this+20 advances by (
+8242D628 id=S8242D628 exact=r1,r3 calls=8242D628,82417770   # [sdk 4 XAudio glue] for each of the r4's byte count (+0) records of 8 bytes at *(r4+4) (byte index, word), stopping at the first negative result: the object at entry (+in
+8242DEB0 id=S8242DEB0 exact=r1,r3 calls=8242DEB0,82398428,8239CF20,8239A408   # [sdk 4 XAudio glue] SetEntry(this, index (byte of r4), r5, r6, r7): index must be below the byte count at this+60, else E_INVALIDARG; the object at the 8-byte entry (+ind
+8241F0C8 id=S8241F0C8 exact=r1,r3 calls=8241F0C8   # [sdk 4 XAudio glue] a source's per-block step (this = the source block of the library's sample sources: +4 frames, +8 position, +12 / +13 format bytes, +16 / +32 rates, (
+8242C5F0 id=S8242C5F0 exact=r1,r3 calls=8242E558,8242DCE0   # [sdk 4 XAudio glue] submix destructor body: vtable word = 0x820F2330, sub_8242E558(this, 1, 0), the interface object at +68 (if any) released through its vtable slot 0 (+
+8242C6C8 id=S8242C6C8 exact=r1,r3 calls=8241B728,__imp__RtlEnterCriticalSection,8241B3E8,__imp__XAudioGetVoiceCategoryVolumeChangeMask,__imp__XAudioGetVoiceCategoryVolume,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__RtlLeaveCriticalSection,8241DA20,8242DF98,8242C8B8   # [sdk 4 XAudio glue] r3 = the library object (word at 0x82949CA0), tail call sub_8241B728.
+8242C6D8 id=S8242C6D8 exact=r1,r3 calls=8242C6D8   # [sdk 4 XAudio glue] the table of an object from a query: obj = r4; its vtable slot 13 (offset 52) fills a record at the stack; the record's first byte selects: 0 -> this 
+8242C760 id=S8242C760 exact=r1,r3 calls=8242C5F0,__imp__sub_8242C5F0   # [sdk 4 XAudio glue] sub_8242C5F0(this); returns this.
+8242C790 id=S8242C790 exact=r1,r3 calls=8242E980,82412810,__imp__sub_82412810   # [sdk 4 XAudio glue] Init(this, format*): sub_8242E980(this, descriptor), then allocates the 72-byte-class sub-object through the vtable slot 5 of the object at this+8 (+i
+8242C8B8 id=S8242C8B8 exact=r1,r3 calls=8242DF98,824148C0,__imp__sub_824148C0   # [sdk 4 XAudio glue] r = sub_8242DF98(this); if r >= 0: sub_824148C0(this->+32, 0, 3); returns r.
+8242C910 id=S8242C910 inexact exact=r1,r3 calls=824148C0,8242E338,__imp__sub_824148C0,__imp__sub_8242E338   # [sdk 4 XAudio glue] Pump(this): nothing when bit 0 of the byte at +61 is set (returns 0); else sub_824148C0(this->+32, 0, 3), then the object at +68 is asked (vtable (+in
+8242C9F0 id=S8242C9F0 exact=r1,r3 calls=8242C6D8,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__sub_8242C6D8   # [sdk 4 XAudio glue] take / put a node of an object under the spin lock 0x82949C80. obj = sub_8242C6D8(*0x82949CA0, r3); the list node is (obj+20 or +12 table) + r3.
+8242CB88 id=S8242CB88 exact=r1,r3 calls=8242C6D8,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__sub_8242C6D8   # [sdk 4 XAudio glue] 
+8242CAF0 id=S8242CAF0 inexact exact=r1,r3 calls=8242DBF8   # [sdk 4 XAudio glue] GetSize(format*, out): sub_8242DBF8(descriptor, &local); on success *out = local + 20.
+8242CC78 id=S8242CC78 exact=r1,r3 calls=8242CAF0,8242D1F8,8242E058,8242C790,__imp__sub_8242C790,__imp__sub_8242CAF0,__imp__sub_8242D1F8,__imp__sub_8242E058   # [sdk 4 XAudio glue] Create(format*, out**): computes the size (sub_8242CAF0), obtains an allocator interface (sub_8242D1F8 with 0x60820006), allocates 72 bytes through (+
+8242CD80 id=S8242CD80 exact=r1   # [sdk 4 XAudio glue] cursor (+16) += (r4 + 3) & ~3.
+8242CD98 id=S8242CD98 exact=r1,r3 calls=82414D00,__imp__sub_82414D00   # [sdk 4 XAudio glue] SetBuffer(this, size): zero when there is no source (+16 == 0); else +12 = r4 and the buffer at +24 is allocated (sub_82414D00 with the allocator
+8242CE80 id=S8242CE80 inexact exact=r1,r3 calls=82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] buffer object destructor body: vtable words 0x820F2398 / 0x820F2384, frees the buffer at +24 (sub_82414D10: block, size = +12) and clears it, then
+8242CEF0 id=S8242CEF0 exact=r1,r3 calls=8242CF80,__imp__sub_8242CF80   # [sdk 4 XAudio glue] 
+8242CEF8 id=S8242CEF8 exact=r3   # [sdk 4 XAudio glue] this->+16 - this->+20 (a 64-bit difference).
+8242CF08 id=S8242CF08 exact=r1,r3 calls=8242CFE0,__imp__sub_8242CFE0   # [sdk 4 XAudio glue] 
+8242CF10 id=S8242CF10 exact=r1,r3 calls=8242D058,__imp__sub_8242D058   # [sdk 4 XAudio glue] 
+8242CF18 id=S8242CF18 exact=r1,r3 calls=82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] deleting thunk of the interface at +4 (this - 4 is the object): vtable[0](iface, 1), then the object block (this - 4, size = +8 of the interface) is (
+8242CF80 id=S8242CF80 exact=r1,r3 calls=8242CE80,82414D10,__imp__sub_82414D10,__imp__sub_8242CE80   # [sdk 4 XAudio glue] deleting destructors: 8242CE80 (after the vtable words 0x820F2398 / 0x820F23B0 for CFE0), then the block is freed (sub_82414D10 with size 0x60820000
+8242CFE0 id=S8242CFE0 exact=r1,r3 calls=8242CE80,82414D10,__imp__sub_82414D10,__imp__sub_8242CE80   # [sdk 4 XAudio glue] 
+8242D058 id=S8242D058 exact=r1,r3 calls=8242CE80,__imp__sub_8242CE80   # [sdk 4 XAudio glue] constructor: vtable words 0x820F2398 / 0x820F23C4, +24 = 0, then 8242CE80's ... (sub_8242CE80(this)); returns this.
+8242D0A8 id=S8242D0A8 exact=r1,r3 calls=82414D00,__imp__sub_82414D00   # [sdk 4 XAudio glue] CreateBuffer(out): a 28-byte reference-counted object from the allocator (sub_82414D00 28, 1): count 1 at +8, vtable words 0x820F2398 / 0x820F23B0,
+8242D158 id=S8242D158 exact=r1,r3 calls=82414D00,__imp__sub_82414D00   # [sdk 4 XAudio glue] CreateBuffer(r3 = a, r4 = size, r5 = out): an object of 28 + size bytes (sub_82414D00 with r5 = a), count 1, vtables 0x820F2398 / 0x820F23C4, +12 =
+8242D1F8 id=S8242D1F8 exact=r1,r3 calls=8242D158,8242D0A8,__imp__sub_8242D0A8,__imp__sub_8242D158   # [sdk 4 XAudio glue] GetOrCreateAllocator(r3 = tag, r4 = config*, r5 = out**): when *out is null the object is made (sub_8242D158 with config, else sub_8242D0A8) and (+ind
+8242D2A8 id=S8242D2A8 exact=r1,r3 calls=8242E058,__imp__sub_8242E058   # [sdk 4 XAudio glue] constructor: sub_8242E058(this); vtable word = 0x820F23D8; returns this.
+8242D2E8 id=S8242D2E8 exact=r1,r3 calls=8242DBE0,__imp__sub_8242DBE0   # [sdk 4 XAudio glue] sub_8242DBE0(this); then this->vtable[9](this, r5). (+indirect calls)
+8242D338 id=S8242D338 exact=r1,r3 calls=8242DBF8,8241C348   # [sdk 4 XAudio glue] GetSize(this, out): sub_8242DBF8(this, &local84); then a query record {1, .., byte +25 of this, ..} goes to sub_8241C348(the object at (*0x82949CA0 +
+8242D3F0 id=S8242D3F0 exact=r1,r3 calls=8242E980,8242DDA8,__imp__sub_8242DDA8   # [sdk 4 XAudio glue] Init(this, config*): byte +68 = config byte +24; sub_8242E980(this, config); allocates 12 bytes per sub-entry (vtable slot 5 of the object at +8), (+i
+8242D508 id=S8242D508 exact=r1,r3 calls=824149C0,__imp__sub_824149C0   # [sdk 4 XAudio glue] ResolveEntry(this, desc*, out*): desc (or the default descriptor 0x820E82D8 when null) names an interface (word 0, else the library object's word (+in
+8242D5C8 id=S8242D5C8 exact=r1 calls=8242D5C8   # [sdk 4 XAudio glue] every sub-entry's object (word 0 of each 12-byte entry at +72, count byte +69) is released through vtable slot 2; then the count byte is cleared. (+in
+8242D6B0 id=S8242D6B0 exact=r1,r3 calls=8242E558,8242D5C8,8242DCE0,__imp__sub_8242D5C8   # [sdk 4 XAudio glue] destructor: vtable word 0x820F23D8, sub_8242E558(this, 1, 0), sub_8242D5C8(this), the objects at word +4 of each 12-byte entry (count byte +68) (+indi
+8242D750 id=S8242D750 exact=r1,r3 calls=8242D5C8,8242D508,__imp__sub_8242D5C8   # [sdk 4 XAudio glue] SetEntries(this, list*): releases the old (sub_8242D5C8); for each of the list's records (byte count at +0, 8-byte records at *(list+4))
+8242D890 id=S8242D890 exact=r1,r3 calls=8242C6D8,__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql,__imp__sub_8242C6D8   # [sdk 4 XAudio glue] Detach(this): obj = sub_8242C6D8(*0x82949CA0, this); when it exists the list node (obj+20) + this is unlinked under the spin lock (as 8242C9F0); then 
+8242D9F8 id=S8242D9F8 exact=r1,r3 calls=8242D6B0,82414D10,__imp__sub_82414D10,__imp__sub_8242D6B0   # [sdk 4 XAudio glue] deleting destructor: sub_8242D6B0(this); when bit 0 of r4 is set the block is freed (sub_82414D10, size 0x60820000); returns this.
+8242DA58 id=S8242DA58 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Start(this): every sub-entry's object (+72 array, count byte +69) has its count at +40 incremented and vtable slot 14 called; stops at a negative (+in
+8242DBE0 id=S8242DBE0 exact=r1   # [sdk 4 XAudio glue] copy of two words: *(this + 52) = r4[0], *(this + 56) = r4[1].
+8242DBF8 id=S8242DBF8 exact=r1,r3 calls=824148D8,8241C348,__imp__sub_824148D8   # [sdk 4 XAudio glue] GetByteSize(this, out*): the format descriptor of the object (+12 == 0: a 24-byte descriptor {0, byte +1, 48000} goes to sub_824148D8 which returns
+8242DCE0 id=S8242DCE0 exact=r1,r3 calls=824145F0   # [sdk 4 XAudio glue] destructor body of the entry table object: vtable word 0x820F2430, every non-null object of the 8-byte records at +36 (count byte +60) released (+indi
+8242DDA8 id=S8242DDA8 exact=r1,r3 calls=8241C368   # [sdk 4 XAudio glue] SetupEntry(this, entry*, record*, value): sub_8241C368(the library's object at +20, record, this->+8, entry); then the object at entry word 0 fills a 
+8242DE38 id=S8242DE38 exact=r1,r3 calls=8242DE38   # [sdk 4 XAudio glue] SetEntryX(this, index (byte), r5, r6, r7): the DEB0 pattern through vtable slot 3 (offset 12): (obj, r5, r6, r7). (+indirect calls)
+8242DF28 id=S8242DF28 exact=r3   # [sdk 4 XAudio glue] GetEntryByte5(this, index (byte), out*): *out = byte 5 of the 8-byte record [index] of the table at +36; returns 0. An index at or above the count
+8242DF60 id=S8242DF60 exact=r3   # [sdk 4 XAudio glue] SetEntryByte5(this, index (byte), value): byte 5 of the 8-byte record [index] = r5; returns 0 (declined for a bad index as DF28).
+8242DF98 id=S8242DF98 exact=r1,r3 calls=8242DF98,82412BF8,8241CBC0,8242C668,8241AC98,8243B6F8,8239DBF8,8239E4D0   # [sdk 4 XAudio glue] Tick(this): word +32 goes to [sp+84]; the callback at +44 (if any) is called with a record {+48} at [sp+80]; when bit 2 of the byte at +61 is set a (+
+8242E058 id=S8242E058 exact=r1,r3 calls=8242E058   # [sdk 4 XAudio glue] constructor of the entry table object: +8 = r4 (an object, AddRef'd through its vtable slot 0 when not null), vtable word 0x820F2430, count 1 at +4, (
+8242E0F8 id=S8242E0F8 exact=r1,r3 calls=8242DCE0,82414D10,__imp__sub_82414D10   # [sdk 4 XAudio glue] deleting destructor: sub_8242DCE0(this); with bit 0 of r4 the block is freed (sub_82414D10, size 0x60820000); returns this.
+8242E158 id=S8242E158 exact=r1,r3 calls=8241C368   # [sdk 4 XAudio glue] SetupEntries(this, list*): for each element (byte count at list +0, a word table at +4) the entry of the 8-byte table at +36 is set up (+indirect call
+8242E230 id=S8242E230 exact=r1,r3 calls=8242E230   # [sdk 4 XAudio glue] ApplyEntry(r3 = ?, r4 = record*, r5 = value*): record byte +5 bit 0 clear -> returns 0. Otherwise byte +6 selects the pair passed to the record's (+in
+8242E338 id=S8242E338 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] SetFlags under nested takes of the spin lock 0x82949C80: the byte at +61: when bit 0 is set, bit 2 is cleared (under a second take of the lock); (+ind
+8242E558 id=S8242E558 exact=r1,r3 calls=__imp__KeRaiseIrqlToDpcLevel,__imp__KeAcquireSpinLockAtRaisedIrql,__imp__KeReleaseSpinLockFromRaisedIrql,__imp__KfLowerIrql   # [sdk 4 XAudio glue] Stop(this, flags r4, wait r5): with bit 0 of r4: take the spin lock; when r5 == 0 spin (leave / re-take) while this is the library object's current (+
+8242E980 id=S8242E980 exact=r1,r3 calls=824145D0,82414930,8242E158,__imp__sub_824145D0,__imp__sub_82414930,__imp__sub_8242E158   # [sdk 4 XAudio glue] Configure(this, config*): copies config words +16 / +20 to +44 / +48 and the two words +0 / +4 to +52 / +56; the byte at +60 = the byte the config's (
+8242EAB8 id=S8242EAB8 exact=r1,r3 calls=8242E230,8241AC98,8243B6F8,8239DBF8,8239E4D0   # [sdk 4 XAudio glue] for each of the 8-byte records (count byte +60, table +36) sub_8242E230(this, record, r4) until a negative result; returns the last result.
+8242EBB8 id=S8242EBB8 exact=r1,r3 calls=8242EB28,__imp__sub_8242EB28   # [sdk 4 XAudio glue] r = (this->vtable[1])(this); then sub_8242EB28(0x820F2484, r). (+indirect calls)
+8242EBF8 id=S8242EBF8 exact=r1,r3 calls=8219A738,__imp__sub_8219A738   # [sdk 4 XAudio glue] tail jump to sub_8219A738.
+8242EB28 id=S8242EB28 exact=r1,r3 calls=824817D8,8247FF40,8247C790,8247E230,__imp__sub_8247C790,__imp__sub_8247E230,__imp__sub_824817D8   # [sdk 4 XAudio glue] Throw(this = r3, text = r4): sub_824817D8(0), then three runs of sub_8247FF40 (the thread's CRT data) with sub_8247C790 copying the object / the text
+8242EC80 id=S8242EC80 exact=r1,r3 calls=8247B600,824790F0,__imp__sub_824790F0,__imp__sub_8247B600   # [sdk 4 XAudio glue] exception object constructor (this = r3, source = r4): vtable 0x82000854, +8 = source +8 (the "owns the text" flag), +4 = the text pointer, copied
+8242ED20 id=S8242ED20 exact=r1,r3 calls=8242EC80,82152278,__imp__sub_82152278,__imp__sub_8242EC80   # [sdk 4 XAudio glue] exception copy constructor (this, source): the copy goes to [caller frame + 20] (sub_8242ED64's unwind slot), sub_8242EC80(this, source), vtable
+8242ED90 id=S8242ED90 exact=r1,r3 calls=8242ED20,__imp__sub_8242ED20   # [sdk 4 XAudio glue] 
+8242EE50 id=S8242EE50 exact=r1,r3 calls=8247F4A0,82481F38   # [sdk 4 XAudio glue] IsClassBit0(c): the ctype table of the thread (sub_8247F4A0) halfword [2 * c]: bit 0 -> sub_82481F38(c) (to-upper / lower) is called.
+8242F988 id=S8242F988 exact=r1,r3 calls=8247F4A0,8247B9D0,__imp__sub_8247F4A0   # [sdk 4 XAudio glue] the same for bit 1 -> sub_8247B9D0(c).
+8242EEA0 id=S8242EEA0 exact=r1,r3 calls=82481F60,82481F50,8247B600,8247F4A0,824788D0,8242EF48,__imp__sub_8247B600   # [sdk 4 XAudio glue] locale data constructor (this): +0 = word 1 of sub_82481F60's block, +4 = sub_82481F50's result, +8 = a 512-byte block (sub_8247B600), filled from
+8242EF48 id=S8242EF48 exact=r1   # [sdk 4 XAudio glue] 
+8242F3C8 id=S8242F3C8 exact=r1   # [sdk 4 XAudio glue] 
+8242EF50 id=S8242EF50 inexact exact=r1,r3 calls=8242F9D0,__imp__sub_8242F9D0   # [sdk 4 XAudio glue] 
+8242EFC0 id=S8242EFC0 exact=r1,r3 calls=8217E380   # [sdk 4 XAudio glue] 
+8242F040 id=S8242F040 exact=r1,r3 calls=8242F9D8,__imp__sub_8242F9D8   # [sdk 4 XAudio glue] _Lockit::_Lockit(this, kind): [this] = kind & 3; RtlEnterCriticalSection (through 8242F9D8) of the section 0x82949CA8 + 28 * (kind & 3).
+8242F088 id=S8242F088 exact=r1,r3 calls=8242F9E0,__imp__sub_8242F9E0   # [sdk 4 XAudio glue] _Lockit::~_Lockit: leaves the section [this] selects, as a tail call of sub_8242F9E0.
+8242F978 id=S8242F978 exact=r1,r3 calls=8242F9D8,__imp__sub_8242F9D8   # [sdk 4 XAudio glue] 
+8242F980 id=S8242F980 exact=r1,r3 calls=8242F9E0,__imp__sub_8242F9E0   # [sdk 4 XAudio glue] 
+8242F9D0 id=S8242F9D0 exact=r1,r3 calls=__imp__RtlInitializeCriticalSection   # [sdk 4 XAudio glue] 
+8242F9D8 id=S8242F9D8 exact=r1,r3 calls=__imp__RtlEnterCriticalSection   # [sdk 4 XAudio glue] 
+8242F9E0 id=S8242F9E0 exact=r1,r3 calls=__imp__RtlLeaveCriticalSection   # [sdk 4 XAudio glue] 
+8242F0A0 id=S8242F0A0 exact=r1,r3 calls=8221A130,8219A118,__imp__sub_8219A118,__imp__sub_8221A130   # [sdk 4 XAudio glue] release of a facet: the facet (sub_8221A130 of the pointer) gets vtable[0](facet, 1); F0A0 (this, flag) then frees this (sub_8219A118) when bit 0 of (
+8242F110 id=S8242F110 exact=r1,r3 calls=8221A130,__imp__sub_8221A130   # [sdk 4 XAudio glue] (+indirect calls)
+8242F158 id=S8242F158 exact=r1,r3 calls=8242F040,8242F110,8242F088,__imp__sub_8242F040,__imp__sub_8242F088,__imp__sub_8242F110   # [sdk 4 XAudio glue] with a _Lockit(0) on the stack: sub_8242F110(0x82949D20), then unlock.
+8242F198 id=S8242F198 exact=r3   # [sdk 4 XAudio glue] 
+8242F1A8 id=S8242F1A8 exact=r1,r3 calls=8242F9E8,__imp__sub_8242F9E8   # [sdk 4 XAudio glue] SetClassic(p): the first call registers sub_8242F158 as an exit handler (sub_8242F9E8) and sets the byte at 0x82949D44; *0x82949D20 = p.
+8242F208 id=S8242F208 exact=r1,r3 calls=8242F040,8221A130,8247B6C8,8242F088,__imp__sub_8221A130,__imp__sub_8242F040,__imp__sub_8242F088,__imp__sub_8247B6C8   # [sdk 4 XAudio glue] locale registry destructor (this): _Lockit(0); every non-null entry of the pointer table at +8 (count +12), last to first, gets (sub_8221A130(entry) (
+8242F2C0 id=S8242F2C0 exact=r1,r3 calls=8242F040,8242F0A0,8242F088,__imp__sub_8242F040,__imp__sub_8242F088,__imp__sub_8242F0A0   # [sdk 4 XAudio glue] with a _Lockit(0): every node of the list at 0x82949D1C is unlinked and deleted through sub_8242F0A0(node, 1); then unlock.
+8242F320 id=S8242F320 exact=r1,r3 calls=8242F9E8,8219A738,__imp__sub_8219A738,__imp__sub_8242F9E8   # [sdk 4 XAudio glue] Register(p): the first time sub_8242F2C0 is registered as an exit handler (sub_8242F9E8); then an 8-byte node {next, p} (sub_8219A738) is pushed on
+8242F398 id=S8242F398 exact=r1,r3 calls=8247DC30,__imp__sub_8247DC30   # [sdk 4 XAudio glue] when the count at +80 is above zero: sub_8247DC30(0, buffer) with the buffer = this + 64 (or its pointer at +64 when the capacity word at +84 is >=
+8242F3D8 id=S8242F3D8 exact=r1,r3 calls=821525F8,__imp__sub_821525F8   # [sdk 4 XAudio glue] locale data constructor (this, flag): count 1, vtable 0x820F25AC, flag byte at +20, fields +8 / +12 / +16 zero, sub_821525F8(this + 24, 0x820F25A8).
+8242F480 id=S8242F480 exact=r1,r3 calls=8242F208,82150EC0,__imp__sub_82150EC0,__imp__sub_8242F208   # [sdk 4 XAudio glue] locale data destructor (this): vtable 0x820F25AC, sub_8242F208(this), sub_82150EC0(this + 24, 1, 0), vtable 0x820C6E84.
+8242F538 id=S8242F538 exact=r1,r3 calls=8242F480,8219A118,__imp__sub_8219A118,__imp__sub_8242F480   # [sdk 4 XAudio glue] deleting destructor: sub_8242F480(this); frees it (sub_8219A118) with bit 0 of r4; returns this.
+8242F590 id=S8242F590 exact=r1,r3 calls=8242F040,8219A738,8242F3D8,8242F1A8,821519F8,8221A0D8,8242F088,__imp__sub_821519F8,__imp__sub_8219A738,__imp__sub_8221A0D8,__imp__sub_8242F040,__imp__sub_8242F088,__imp__sub_8242F1A8,__imp__sub_8242F3D8   # [sdk 4 XAudio glue] locale::classic(): returns *0x82949D20; when null (under a _Lockit(0)) builds it (52 bytes, sub_8242F3D8, SetClassic, a 63-entry string table at +24
+8242F698 id=S8242F698 exact=r1,r3 calls=8247DC30,821519F8,__imp__sub_821519F8,__imp__sub_8247DC30   # [sdk 4 XAudio glue] SetNames(this, text): the two strings of this (at +60 / +88) are set (sub_821519F8 with the length) from the thread's locale name (sub_8247DC30(0,
+8242F758 id=S8242F758 exact=r1,r3 calls=8219A118,__imp__sub_8219A118   # [sdk 4 XAudio glue] facet-list destructor (this): each node of the list at +32 ({next, a, fn}) calls fn(0, this, a); then the nodes of the lists at +28 and +32 are freed 
+8242F7E8 id=S8242F7E8 exact=r1,r3 calls=8242F040,8242F088,__imp__sub_8242F040,__imp__sub_8242F088   # [sdk 4 XAudio glue] Register this in the 8-slot table at 0x82949D54 (under a _Lockit(2)): [this+4] counts the slots from 1; the first empty slot or this's own slot ends
+8242F888 id=S8242F888 exact=r1,r3 calls=8242F758,8221A3D0,__imp__sub_8221A3D0,__imp__sub_8242F758   # [sdk 4 XAudio glue] Release(this): when the slot count at +4 is above zero the use-count byte (0x82949D7C + count) is decremented; unless it stays above zero (signed
+8242F900 id=S8242F900 exact=r1,r3 calls=8219A738,8242F9D0,__imp__sub_8219A738,__imp__sub_8242F9D0   # [sdk 4 XAudio glue] *this = a new critical section (sub_8219A738(28), sub_8242F9D0 = RtlInitializeCriticalSection); returns this (dead definition otherwise).
+8242F940 id=S8242F940 exact=r1,r3 calls=8217E380,8219A118,__imp__sub_8219A118   # [sdk 4 XAudio glue] deletes the critical section *this (sub_8217E380) and frees it (sub_8219A118).
+8242F9E8 id=S8242F9E8 exact=r1,r3 calls=8247E230,__imp__sub_8247E230   # [sdk 4 XAudio glue] PushExit(fn = r3): when the counter at 0x8253A414 is zero sub_8247E230 is called first; counter - 1 is stored and the table 0x82949DA8[counter - 1] =
+8242FA18 id=S8242FA18 exact=r1,r3 calls=8242FA18   # [sdk 4 XAudio glue] RunExits: while the counter at 0x8253A414 is below 10: the table entry (0x82949DA8 + 4 * counter) is read, the counter incremented and stored, and (+i
+82430890 id=S82430890 exact=r3   # [sdk 4 XAudio glue] a mip-chain length: from the two sizes r3 / r4 and the flag word r5 (counts of leading zero bits), clamped at zero.
+82430A88 id=S82430A88 exact=r1,r3 calls=824308E8,__imp__sub_824308E8   # [sdk 4 XAudio glue] 
+82430AB0 id=S82430AB0 inexact exact=r1 calls=823D1A10,__imp__sub_823D1A10   # [sdk 4 XAudio glue] GetValues(r3, out1*, out2*): sub_823D1A10(r3, &a, &b); the two results are stored through the pointers that are not null.
+82430628 id=S82430628 exact=r1,r3 calls=824302B8   # [sdk 4 XAudio glue] 
+824311E8 id=S824311E8 exact=r1,r3 calls=82430E08,__imp__sub_82430E08   # [sdk 4 XAudio glue] 
+824315D0 id=S824315D0 exact=r1,r3 calls=824311F0   # [sdk 4 XAudio glue] 
+82431A68 id=S82431A68 exact=r1,r3 calls=824315D8,__imp__sub_824315D8   # [sdk 4 XAudio glue] 
+82431F28 id=S82431F28 exact=r1,r3 calls=82431A98,__imp__sub_82431A98   # [sdk 4 XAudio glue] 
+8242FEC0 id=S8242FEC0 inexact exact=r1,r3 calls=823D3148   # [sdk 4 XAudio glue] AddOffsets(this, a, b): the 4 KB-page fields at +20 (and +36 when sub_823D3148(this) > 1) get a / b added to their page part, the low 12 bits kept.
+8242FF28 id=S8242FF28 exact=r1,r3 calls=823D4288,8242FEC0,__imp__sub_8242FEC0   # [sdk 4 XAudio glue] Adjust(this, delta): by the kind sub_823D4288(this): 3..5 and 8 -> sub_8242FEC0(this, delta, delta or 0); 6 -> the low two bits of +12 kept, the rest
+8242EC54 id=S8242EC54 exact=r1,r12,r31 calls=821517C8,__imp__sub_821517C8   # [sdk 4 XAudio glue] 
+8242EE24 id=S8242EE24 exact=r1,r12,r31 calls=821517C8,__imp__sub_821517C8   # [sdk 4 XAudio glue] 
+8242F294 id=S8242F294 exact=r1,r12,r31 calls=8242F088,__imp__sub_8242F088   # [sdk 4 XAudio glue] 
+8242F644 id=S8242F644 exact=r1,r12,r31 calls=8242F088,__imp__sub_8242F088   # [sdk 4 XAudio glue] 
+8242ED64 id=S8242ED64 exact=r1,r12,r31 calls=82150120   # [sdk 4 XAudio glue] 
+8242F450 id=S8242F450 exact=r1,r12,r31 calls=8221A1A0   # [sdk 4 XAudio glue] 
+8242F4E4 id=S8242F4E4 exact=r1,r12,r31 calls=8221A1A0   # [sdk 4 XAudio glue] 
+8242F50C id=S8242F50C exact=r1,r12,r31 calls=821517C8,__imp__sub_821517C8   # [sdk 4 XAudio glue] 
+8242F66C id=S8242F66C exact=r1,r12,r31 calls=8219A118,__imp__sub_8219A118   # [sdk 4 XAudio glue] 
+8242EC08 id=S8242EC08 exact=r1 calls=821525F8,82152438,82480868,__imp__sub_82152438,__imp__sub_821525F8,__imp__sub_82480868   # [sdk 4 XAudio glue] 
+8242EDD8 id=S8242EDD8 exact=r1 calls=821525F8,82152438,82480868,__imp__sub_82152438,__imp__sub_821525F8,__imp__sub_82480868   # [sdk 4 XAudio glue] 
+8242FA98 id=S8242FA98 exact=r1   # [sdk 4 XAudio glue] Xenos fetch-constant builders (r3 = a word, r4 = flags, r6 / r7 = more words, r7 / r8 = the 5-word record): the record is zeroed, word 0 = type | 1
+8242FB00 id=S8242FB00 exact=r1   # [sdk 4 XAudio glue] 
+8242FD60 id=S8242FD60 exact=r1,r3 calls=8242FB60   # [sdk 4 XAudio glue] 
+8242FDD0 id=S8242FDD0 inexact exact=r1,r3 calls=8242FB60   # [sdk 4 XAudio glue] 
+8242FE48 id=S8242FE48 inexact exact=r1,r3 calls=8242FB60   # [sdk 4 XAudio glue] 
+8242FFD0 id=S8242FFD0 exact=r1,r3 calls=823D2800,__imp__sub_823D2800   # [sdk 4 XAudio glue] copies 10 words from r3 to the frame (sp + 144), clears the high bits of the words at +164 / +180 (& 0xFFF), passes the frame addresses of the output
+823E22C8 id=S823E22C8 exact=r3   # [sdk 5 Direct3D-side] MatrixTranspose (28 callers) (83 insns, 28 callers, 0 console samples) [hand-written]
+823E1870 id=S823E1870 exact=r1   # [sdk 5 Direct3D-side] Vec3Normalize (out r3, in r4; 3 words stored; FLT_MIN length floor) (43 insns, 8 callers, 0 console samples) [hand-written]
+823E38A0 id=S823E38A0 exact=r1   # [sdk 5 Direct3D-side] Vec4Normalize (45 insns, 11 callers, 0 console samples) [hand-written]
+823E3A00 id=S823E3A00 exact=r1   # [sdk 5 Direct3D-side] normalise with the three-component length, four words stored (45 insns, 1 callers, 0 console samples) [hand-written]
+823E20E8 id=S823E20E8 exact=r3   # [sdk 5 Direct3D-side] MatrixMultiply (out, a, b; 61 callers) (120 insns, 61 callers, 0 console samples) [hand-written]
+823E2418 id=S823E2418 exact=r3   # [sdk 5 Direct3D-side] MatrixMultiplyTranspose (120 insns, 4 callers, 0 console samples) [hand-written]
+823E2048 id=S823E2048 exact=r3   # [sdk 5 Direct3D-side] Vec3Transform (out, vec3, matrix) (40 insns, 2 callers, 0 console samples) [hand-written]
+823E1FB0 id=S823E1FB0 exact=r3   # [sdk 5 Direct3D-side] Vec2Transform (out, vec2, matrix) (37 insns, 7 callers, 0 console samples) [hand-written]
+823E1920 id=S823E1920 exact=r3   # [sdk 5 Direct3D-side] Vec3TransformCoord (out, vec3, matrix; divide by w via reciprocal estimate) (51 insns, 12 callers, 0 console samples) [hand-written]
+823E2910 id=S823E2910 exact=r3   # [sdk 5 Direct3D-side] MatrixTranslation (out, f1..f3) (71 insns, 13 callers, 0 console samples) [hand-written]
+823E27B8 id=S823E27B8 exact=r3   # [sdk 5 Direct3D-side] MatrixScaling (out, f1..f3) (85 insns, 9 callers, 0 console samples) [hand-written]
+823E3AB8 id=S823E3AB8 exact=r3   # [sdk 5 Direct3D-side] PlaneFromPointNormal (30 insns, 2 callers, 0 console samples) [hand-written]
+823E3B30 id=S823E3B30 exact=r1   # [sdk 5 Direct3D-side] PlaneFromPoints (55 insns, 1 callers, 0 console samples) [hand-written]
+823E69A0 id=S823E69A0 exact=r1   # [sdk 5 Direct3D-side] descriptor byte swap (14 bytes) (37 insns, 1 callers, 0 console samples) [hand-written]
+823E8AA8 id=S823E8AA8 exact=r1   # [sdk 5 Direct3D-side] descriptor byte swap (six halves) (37 insns, 1 callers, 0 console samples) [hand-written]
+823E6A38 id=S823E6A38 exact=r1   # [sdk 5 Direct3D-side] descriptor byte swap (40 bytes) (94 insns, 1 callers, 0 console samples) [hand-written]
+823E9A68 id=S823E9A68 exact=r1   # [sdk 5 Direct3D-side] descriptor byte swap (eight words) (73 insns, 1 callers, 0 console samples) [hand-written]
+823E3C10 id=S823E3C10 exact=r3   # [sdk 5 Direct3D-side] Vec4Transform (26 callers) (49 insns, 26 callers, 0 console samples) [hand-written]
+823C7E70 id=S823C7E70 exact=r3,r4,r5,r6,r7,r8,r9,r10   # [sdk 5 Direct3D-side] 128-byte chunk copy (unaligned source by lvsl / vperm, aligned destination, dcbt / dcbzl hints), r5 bytes while >= 128 (48 insns, 1 callers, 0 console
+823C7F30 id=S823C7F30 exact=r3,r4,r5,r6,r7,r8,r9,r10   # [sdk 5 Direct3D-side] 128-byte chunk copy as 823C7E70 with dcbf after each source line (49 insns, 1 callers, 0 console samples) [hand-written]
+# <<< pgr3 sdk natives

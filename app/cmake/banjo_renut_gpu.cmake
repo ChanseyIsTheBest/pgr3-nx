@@ -157,61 +157,6 @@ if(SSASR_NO_THREADSAFE_STATICS_MORE)
         TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS "-fno-threadsafe-statics")
 endif()
 endif()
-# pgr3-nx (2026-12-02, the render thread without PGO or LTO): two code-generation experiments for the render thread's
-# files, both OFF / empty (the build as before). PGR3_RENUT_OMIT_FRAME_POINTER: -fomit-frame-pointer for them (x29 a
-# register more in FastDrawLocked's 1 KB frame; the console profiler's stack walk checks every frame pointer against the
-# thread's stack, so it stays safe, its call chains through these files shorter). PGR3_DRAW_OPT_LEVEL: an -O level for
-# render/draw.cpp alone after the build's -O3 (e.g. -O2: smaller code for the instruction cache).
-option(PGR3_RENUT_OMIT_FRAME_POINTER "pgr3-nx: -fomit-frame-pointer for the render thread's renderer files" OFF)
-set(PGR3_DRAW_OPT_LEVEL "" CACHE STRING "pgr3-nx: an -O level for render/draw.cpp alone (empty: the build's)")
-# pgr3-nx (2026-12-03): PGR3_RENUT_HIDDEN_DECLS, the same files' declarations hidden (gpu/pgr3_hidden_decls.h, included
-# first): as PIE code every global another file defines was reached through the GOT (adrp, a load of its address from
-# the 47 KB .got, then the load itself: 74 such loads in FastDrawLocked alone, each a GOT line more for the L1); hidden,
-# PC-relatively (adrp and add). The NRO is one static executable, so nothing it references can be another module's.
-# (-fno-pie for these files cannot link: "read-only segment has dynamic relocations".) OFF: the build as before.
-option(PGR3_RENUT_HIDDEN_DECLS "pgr3-nx: the render thread's renderer files reach other files' globals without the GOT" OFF)
-# pgr3-nx (2026-12-03): PGR3_RENUT_PARTITION, -freorder-blocks-and-partition for the same files (off by default on
-# AArch64): the blocks GCC predicts cold without a profile (the [[unlikely]] paths, the misses, cold calls) go to a
-# function's .cold part in .text.unlikely, so the render thread's hot code (~110 KB of functions for a 48 KB, 3-way
-# instruction cache: con77 against con76, a build's layout alone moved it ~5 %) is denser. OFF: the build as before.
-option(PGR3_RENUT_PARTITION "pgr3-nx: the render thread's renderer files' cold blocks in .text.unlikely" OFF)
-if(REXGLUE_PLATFORM_SWITCH AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND PGR3_RENUT_PARTITION)
-    set_property(SOURCE
-        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/draw.cpp"
-        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/textures.cpp"
-        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/surfaces.cpp"
-        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/queued.cpp"
-        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/render_thread.cpp"
-        "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_record.cpp"
-        TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS "-freorder-blocks-and-partition")
-endif()
-if(REXGLUE_PLATFORM_SWITCH AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    if(PGR3_RENUT_HIDDEN_DECLS)
-        set_property(SOURCE
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/draw.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/textures.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/surfaces.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/queued.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/render_thread.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_record.cpp"
-            TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS
-            "-include" "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/pgr3_hidden_decls.h")
-    endif()
-    if(PGR3_RENUT_OMIT_FRAME_POINTER)
-        set_property(SOURCE
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/draw.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/textures.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/surfaces.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/queued.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/backend/render_thread.cpp"
-            "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_record.cpp"
-            TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS "-fomit-frame-pointer")
-    endif()
-    if(PGR3_DRAW_OPT_LEVEL)
-        set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/render/draw.cpp"
-            TARGET_DIRECTORY banjo_renut_gpu APPEND PROPERTY COMPILE_OPTIONS "${PGR3_DRAW_OPT_LEVEL}")
-    endif()
-endif()
 # banjo-nx (2026-10-28): BANJO_SWITCH_RENDERER_LINES also gives Renut's hot render-thread files line tables (-g1), so a
 # console profile's samples name source lines (rt_breakdown.py). night_gpu4's ELF had none for them (every sample ":?").
 # Debug info only: the generated code is the same.
@@ -232,6 +177,18 @@ target_link_libraries(renut PRIVATE banjo_renut_gpu)
 target_compile_definitions(renut PRIVATE BANJO_RENUT_RENDERER=1)
 # katamari-nx (2026-10-30): Renut's hooks at Beautiful Katamari's functions (tools/renut_hook_remap_katamari.py,
 # docs/katamari-notes.md) are registered in this build; OFF compiles them unregistered (banjo_renut_select.h).
+# Port 746: a diagnostic build whose keys renut_hooks_off / renut_hooks_only switch single hooks off.
+option(RENUT_HOOK_BISECT "Renut's hooks can be switched off one by one by key (a porting diagnostic)" OFF)
+if(RENUT_HOOK_BISECT)
+    target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_HOOK_BISECT)
+    target_compile_definitions(renut PRIVATE RENUT_HOOK_BISECT)
+endif()
+# Port 745: the draws in a submit run (6 or 14; renut_engine/gpu/backend/render_thread.cpp).
+set(RENUT_SUBMIT_RUN_DRAWS 6 CACHE STRING "Staged draws in one submit run: 6 or 14")
+set_property(CACHE RENUT_SUBMIT_RUN_DRAWS PROPERTY STRINGS 6 14)
+if(NOT RENUT_SUBMIT_RUN_DRAWS STREQUAL "6")
+    target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_SUBMIT_RUN_DRAWS=${RENUT_SUBMIT_RUN_DRAWS})
+endif()
 option(KATAMARI_RENUT_HOOKS "Register Renut's hooks at Beautiful Katamari's functions" ON)
 if(KATAMARI_RENUT_HOOKS)
     target_compile_definitions(banjo_renut_gpu PRIVATE KATAMARI_RENUT_HOOKS=1)

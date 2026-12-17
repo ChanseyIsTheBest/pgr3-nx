@@ -37,6 +37,9 @@
 #include <rex/system/xevent.h>
 #include <rex/system/xmutant.h>
 #include <rex/system/xthread.h>
+#include <rex/kernel/guest_block_hook.h>  // game-code batch 4, idea 256
+#include <rex/system/thread_cpu_rule.h>  // port 531
+#include <rex/trail.h>
 #include <rex/thread.h>
 #include <rex/vec128.h>
 
@@ -46,6 +49,9 @@
 #include "../core/threading_switch.h"
 #endif
 
+#include <rex/system/kernel_exact_rules.h>  // port 579
+REXCVAR_DECLARE(bool, kernel_suspend_counts_exact);  // port 579 (xboxkrnl_threading.cpp)
+
 // asura-nx (v1.0.0), off by default (Asura's own layout): with the guest core layout (banjo_renut_core_layout), the
 // main XThread raised to 0x30 (above the 0x3B workers and the timer queue, below the render thread 0x2C and audio), and
 // the other guest threads spread round-robin over the layout's cores instead of all on its preferred core.
@@ -54,6 +60,12 @@
 REXCVAR_DEFINE_BOOL(ssasr_thread_start_names, true, "Threading",
                     "An unnamed guest thread named XT@<start address>#<id> (switch_thread_cores / _priorities "
                     "entries \"@XXXXXXXX=...\" place it by its start); false: XThread<id>, as before");
+// Port 484 (pgr3-nx's 2026-12-01 hand-off, hardened 2026-12-02): XHostThread::Execute seeds its context's FPSCR.
+REXCVAR_DEFINE_BOOL(pgr3_xhostthread_fpscr_host, true, "Threading",
+                    "A host thread that runs guest code (an audio worker) starts its context's FPSCR from the host's "
+                    "word, as a guest thread does (PGR3's audio worker stopped the PC build with C000008F without it). "
+                    "false: left as made, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(asura_guest_main_priority_30, false, "Threading",
                     "Guest core layout: the main XThread at priority 0x30 (asura-nx). false: as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -66,6 +78,15 @@ REXCVAR_DEFINE_BOOL(ignore_thread_priorities, true, "Kernel",
 
 REXCVAR_DEFINE_BOOL(ignore_thread_affinities, true, "Kernel",
                     "Ignores game-specified thread affinities");
+
+// Port 531 (mw3-nx v1.0.1; rex/system/thread_cpu_rule.h): a guest thread made by a guest thread without a processor
+// mask reports its parent's hardware thread, as the XDK says the console keeps it. Off by default: see the header.
+REXCVAR_DEFINE_BOOL(mw3_thread_cpu_inherit, false, "Kernel",
+                    "A guest thread created without a processor mask reports its creator's hardware thread "
+                    "(KeGetCurrentProcessorNumber), as on the console, instead of the next of 0-5 in turn (Modern "
+                    "Warfare 3's main thread on 4 overwrote memory). Changes every unpinned thread's number: for a game "
+                    "that needs it, with kernel_main_thread_cpu0. false: in turn, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // sasrt-nx (2026-11-09; port 58): a guest thread's host stack, 16 MB (Xenia's) unless the key says less: on the Switch
 // it is heap (SASRT's 31 guest threads at once held ~500 MB). The profiler's thread lines give each thread's deepest
@@ -229,6 +250,7 @@ XThread::XThread(KernelState* kernel_state, uint32_t stack_size, uint32_t xapi_t
 }
 
 XThread::~XThread() {
+  if (thread_state_) rex::trail::ThreadEnds(thread_state_->context());  // port 779 (one that never reached Exit)
   if (main_fiber_) {
     main_fiber_->Destroy();
     main_fiber_ = nullptr;
@@ -580,7 +602,21 @@ X_STATUS XThread::Create() {
   REXSYS_NOISY_DEBUG("XThread{:08X} ({:X}) Stack: {:08X}-{:08X}", handle(), thread_id_,
                      stack_limit_, stack_base_);
 
-  uint8_t cpu_index = GetFakeCpuNumber(static_cast<uint8_t>(creation_params_.creation_flags >> 24));
+  const uint8_t proc_mask = static_cast<uint8_t>(creation_params_.creation_flags >> 24);
+  // Port 531 (mw3_thread_cpu_inherit, off): no mask, made by a guest thread: the parent's number (this runs on the
+  // parent's thread). Otherwise, and for anything the rule refuses, the mask or the next in turn as before.
+  static const bool inherit_on = REXCVAR_GET(mw3_thread_cpu_inherit);
+  int inherited = -1;
+  if (inherit_on && guest_thread_ && !proc_mask) [[unlikely]] {
+    XThread* parent = XThread::IsInThread() ? XThread::GetCurrentThread() : nullptr;
+    inherited = InheritedThreadCpu(true, proc_mask, parent && parent->is_guest_thread(),
+                                   parent ? uint32_t(parent->active_cpu()) : kGuestHardwareThreads);
+    static std::atomic<uint32_t> logged{0};
+    if (inherited >= 0 && logged.fetch_add(1, std::memory_order_relaxed) < 16)
+      REXSYS_INFO("[threads] mw3_thread_cpu_inherit: thread {:X} on hardware thread {} (its creator's)", thread_id_,
+                  inherited);
+  }
+  uint8_t cpu_index = inherited >= 0 ? static_cast<uint8_t>(inherited) : GetFakeCpuNumber(proc_mask);
 
   // Initialize the KTHREAD object.
   InitializeGuestObject();
@@ -723,6 +759,7 @@ X_STATUS XThread::Exit(int exit_code) {
   // into pthread_exit(). Otherwise ReleaseHandle() below may delete `this`
   // while this method is still running.
   auto self = retain_object(this);
+  rex::trail::ThreadEnds(thread_state_->context());  // port 779
 
   // Mark as terminated before running down APCs.
   auto kthread = guest_object<X_KTHREAD>();
@@ -771,6 +808,7 @@ X_STATUS XThread::Exit(int exit_code) {
 
 X_STATUS XThread::Terminate(int exit_code) {
   // TODO(benvanik): inform the profiler that this thread is exiting.
+  rex::trail::ThreadEnds(thread_state_->context());  // port 779
 
   // Set exit code.
   X_KTHREAD* thread = guest_object<X_KTHREAD>();
@@ -879,9 +917,11 @@ void XThread::Execute() {
   RexAppGuestThreadStarting(creation_params_.start_address, creation_params_.start_context, base,
                             thread_name_.c_str(), active_cpu());
 
+  if (guest_thread_) rex::trail::ThreadStarts(ctx, thread_name_.c_str(), base);  // port 779
+
   // Execute the function
   REXSYS_NOISY_DEBUG("XThread::Execute - Calling function at {:08X}", address);
-  func(*ctx, base);
+  rex::ppc::CallGuest(func, *ctx, base);
 
   exit_code = static_cast<int>(ctx->r3.u32);
 
@@ -1224,8 +1264,19 @@ X_STATUS XThread::Resume(uint32_t* out_suspend_count) {
 
 X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
   auto guest_thread = guest_object<X_KTHREAD>();
-  uint8_t previous_suspend_count =
-      reinterpret_cast<std::atomic_uint8_t*>(&guest_thread->suspend_count)->fetch_add(1);
+  auto* count = reinterpret_cast<std::atomic_uint8_t*>(&guest_thread->suspend_count);
+  uint8_t previous_suspend_count;
+  // Port 579 (kernel_suspend_counts_exact, upstream v0.13.0 3dfaf6d): the console stops at 127 and leaves the count.
+  static const bool counts_exact = REXCVAR_GET(kernel_suspend_counts_exact);
+  if (counts_exact) {
+    previous_suspend_count = count->load();
+    do {
+      if (!rex::kernel_exact::SuspendAllowed(previous_suspend_count))
+        return X_STATUS_SUSPEND_COUNT_EXCEEDED;
+    } while (!count->compare_exchange_weak(previous_suspend_count, uint8_t(previous_suspend_count + 1)));
+  } else {
+    previous_suspend_count = count->fetch_add(1);
+  }
   if (out_suspend_count) {
     *out_suspend_count = previous_suspend_count;
   }
@@ -1772,7 +1823,8 @@ void XHostThread::Execute() {
   // flush-mode switch of the guest code (enableFlushModeUnconditional: csr |= FlushMask; setcsr(csr)) wrote an MXCSR
   // with FTZ / DAZ and every exception mask clear: Project Gotham Racing 3's XAudio mixer then stopped the PC build with
   // C000008F (an inexact result) in its first second of sound (rr6-nx and kameo-nx met the same and masked it per game).
-  if (thread_state_) {
+  // Port 484 (hardened: pgr3_xhostthread_fpscr_host, on; false: the context's FPSCR left as made, as before).
+  if (thread_state_ && thread_state_->context() && REXCVAR_GET(pgr3_xhostthread_fpscr_host)) {
     thread_state_->context()->fpscr.InitHost();
   }
 
@@ -1820,6 +1872,7 @@ extern "C" uint32_t RexSetGuestThreadCoreLayout(int main_core, uint32_t others_m
   g_guest_core_mask.store(others_mask, std::memory_order_relaxed);
   g_guest_main_core.store(main_core, std::memory_order_relaxed);
   g_guest_layout_gen.fetch_add(1, std::memory_order_acq_rel);
+  rex::kernel::NextWaitGateGeneration();  // game-code batch 4, idea 256: every thread's next wait is a full one
   rex::system::ApplyGuestCoreLayoutAtWait();  // the caller's own, now
   auto* kernel = rex::system::kernel_state();
   if (!kernel) return 0;

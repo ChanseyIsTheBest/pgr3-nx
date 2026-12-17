@@ -1084,3 +1084,419 @@ yet; the predicted cache now has them (--runtime-log of that session's log), so 
 content type 2) go in the card's `dlc` folder, read in place (renut_engine/dlc_install.cpp). They hold no shaders (nor
 do the base game's car files: every shader is in the executables); their pipelines are to be recorded on a run with
 the cars. The extracted files are in D:\projectgothamracing3\dlc_packs, outside the repo.
+
+## The DLC cars' lights and plates (2026-12-14, GitHub issue 1: "graphical issue on dlc cars in garage")
+
+The report: the Audi RS4 (Pack 1) in the garage and the dealership with red and white stripes on its headlights, fog lights
+and number plate, its grille smeared. It is the same on the PC in 1.0.0, and not in the emulated Xbox GPU
+(`--gpu_plugin=xenos --banjo_renderer=emulated`), so the game's data is right and Renut's draws are not.
+
+A car's parts come in two vertex sizes, 20 bytes (position, normal, texture coordinates) and 28 (with tangents, for the
+bump map). `sub_82206700` sorts them: it asks each part's vertex declaration for its elements with Direct3D's
+`D3DVertexDeclaration_GetDeclaration` (`sub_823CA6E0`) and adds up their sizes. Renut makes the declarations itself (a
+guest handle, its own object behind it) and had no hook on that function: the original read the Xbox object's fields
+out of Renut's handle, so every part counted as one without tangents. Such parts were then drawn with the 28-byte
+layout where theirs is the 20-byte one, each vertex with the texture coordinates of the next. Every car goes through it; it showed
+most on the RS4, whose light glasses and plate are such parts.
+
+Fixed with the hook (`D3DVertexDeclaration_GetDeclaration_hook`, hooks/shader.cpp; the base has it since its first port,
+unused here). XDK 2.0.2099's object: the element count at +8, the elements at +36 (later XDKs +24 and +52). gw.xex does not link the
+function. Checked in the dealership's list, the showroom and the garage after a purchase, against the emulated GPU: the plate
+reads "PGR", the lights and the grille are right. The blue windscreen in the garage is the game's own reflection of the
+room's windows, the same in all three.
+
+- **A hook added later needs `tools/post_codegen.py` again.** `tools/direct_calls.py` had turned the callers' calls of the unhooked
+  function into direct ones, and the first build with the hook still drew the stripes.
+- The other 49 Direct3D functions the game calls and Renut does not hook were read for the same fault (a field of an object
+  that Renut makes): none.
+- **Issue 2, "game crashes when I try to buy the Audi RS4":** the purchase goes through on the PC in 1.0.0 and now, from the
+  list to the garage, and in the Switch build in Ryujinx with the DLC read in place and 94 shader variants compiled on the way. The
+  function above is not its cause. Not tried on the console yet; the suspect stays the run-time compile crash of 2026-12-03 ("The time trial
+  crash" above), since 1.0.0's shader list has none of the DLC cars' pipelines.
+
+## The newest base (2026-12-14)
+
+The base's 109 commits from port 460 to 770: [ultimate-sync.md](ultimate-sync.md) has what differs and why.
+
+**Code checks** (`tools/run_pc.ps1` with `banjo_cpu_verify` and the guard on every call; the menus and a London race): 347,748,106
+calls of 833 copies and natives compared with the originals, 0 differences.
+
+**Natives from the library** (`natives/`, `tools/natives_find.py out/renut_image.bin --xdk 2.0.2099`: 25 of its functions are in
+PGR3, 18 were here already). `app/src/cpu/hot/pgr3_hand_library.h`, `hand.txt`:
+
+| Function | From | Calls compared |
+|---|---|---|
+| `sub_823C9DB0` SetVertexShaderConstantF (35 callers) | kameo-nx | 4,129,909 |
+| `sub_823C9EF8` SetPixelShaderConstantF (26 callers) | kameo-nx | 1,347,137 |
+| `sub_82478CF0` the C runtime's small memcpy | blur-nx | inside its callers' copies |
+| `sub_8247E910` memmove | bangaio-nx | 30,440 |
+
+Not taken: `sub_82479D68` (_finite, pgr4-nx's: nothing calls it directly) and `sub_8242A568` / `sub_8242A648` (the same shape as the
+native of `sub_8242A3A8`, but over other decoders).
+
+**In Ryujinx** (a plain build without prefetch rules; `renut_prefetch_selftest = false`, or the emulator ends at the first frame): the menus with
+their movies, a London race and an eight-car Tokyo race to its results, no error in the log.
+
+**The music** would have gone mute: PGR3 sets its volume to 0.0 and means it heard, and the base's default is now the title's own
+volume. `xmp_volume_override = 1.0` in `app/pgr3_switch_defaults.toml` and, for the PC, in `renut_app.h`.
+
+## The memory predictor (2026-12-14)
+
+[memory-predictor.md](memory-predictor.md) has the method. Recorded with a `RENUT_MISS_CENSUS` PC build (it runs at 26 to 30 fps here, so
+the races were driven) in four cities, seven opponents beside the car, a few seconds after the start: London, Tokyo at night, New
+York, and Las Vegas, which the search never saw. The game drives itself from a text file: `input_live_file` (PC only, with an
+`input_script` that is not empty). It lives in rexruntime.dll: copy the DLLs with a new renut.exe, or it does nothing.
+
+Share of its time a recorded thread waits for memory, without rules: the first **56 %**, two others 15 and 17 %, a fourth 34 %. **The first is
+`XT@8228E150`, the thread that decides how each sound plays, not the main thread** (first written here as "main" and "render"; Renut's render thread runs
+none of the game's code, so no rule can reach it). `app/src/cpu/hot/prefetch_ahead.txt`: 108 rules at 83 loads, two searches (`--earlier 250`, then `--start` with
+`--earlier 400 --top 140 --least 0.00015`). In the model, on Las Vegas:
+
+| Thread | Cycles with the first 57 rules | With all |
+|---|---|---|
+| first (`XT@8228E150`, sound control) | -30.9 % | **-35.3 %** (waiting 57 -> 25 %) |
+| second (sound mixing, by the functions its rules are in) | -8.6 % | -9.4 % |
+| third (main, the same way) | -1.2 % | -3.4 % |
+| fourth (small; perhaps `XT@822819E8`) | -5.2 % | -6.6 % |
+
+**On the Switch** (2026-12-14, plain builds with and without the rules, parked on an eight-car grid, one run each; the game picks other rivals every
+time, 3,650 against 3,090 draws, so threads that draw are compared by the draw, sound threads by their share of a core):
+
+| Game thread | With the rules |
+|---|---|
+| Main | +3.2 % a draw (within a run's noise) |
+| Sound mixing (`Audio Worker`) | -0.8 % |
+| **Sound control (`XT@8228E150`)** | **-21.3 %** (19.6 -> 15.4 % of a core; its 10 s readings swing by a tenth, 8 of them against 3: 10 to 30 %) |
+| Animation (`XT@822819E8`) | +5.4 % a frame (noise) |
+
+A gain on one thread, 4 % of a core; none to be seen in the frame rate, and the driven races of the same day (1 reading against 2) do not show it.
+The model names the right thread and promises too much: -35 % there, and -9 % on the mixing, which did not move.
+
+`silent_stores.txt`: 23 stores that mostly change nothing. The audio mixer's native (`sub_82412BF8`) asks for its entries itself, as the rule in
+the function it replaces does. All of it checked by the guard in an eight-car Tokyo race: 341,071,851 calls of 839 copies and natives, 0
+differences.
+
+**The main thread's machine code against Katamari's** (2026-12-15; the parked grid, build 791 without trail loads, against Katamari's
+demos on base build S6, each with its own ELF; every sampled instruction of recompiled code in the main thread):
+
+| A sample lands on | PGR3 | Katamari |
+|---|---|---|
+| a load | 59.8 % | 57.4 % |
+| a prefetch | 0.6 % | 8.9 % |
+| integer arithmetic | 16.4 % | 12.3 % |
+| a store | 15.4 % | 11.0 % |
+| FP / SIMD | 6.1 % | 7.7 % |
+| a byte swap | 1.3 % | 1.3 % |
+| (loads and stores through x27, the guest registers, and the stack) | 15.0 % | 9.4 % |
+| machine code's share of the main thread | 49 % (10.7 of 21.2 ms) | 87 % |
+
+A sample lands on the oldest unfinished instruction, so "a load" is a cache miss or a load at the head of a dependent chain (an L1 hit
+still takes 4 cycles, and every guest pointer is swapped and rebased before the next load); the console's counters are not for programs
+(PMUSERENR_EL0 0). The memory model of 2026-12-14 (15-17 % of the main thread waiting) and the trail (no gain at 291 K lines asked for a
+second) say most of PGR3's are the second kind: work for code generation (guest registers kept in host registers, address arithmetic folded
+into the load), not for prefetching. Half of PGR3's main thread is the renderer's capture code, which code generation does not touch.
+
+**Where a sampled load's address came from** (the same two runs; the 24 instructions before each sample traced back; `out/prof/chain.py` of
+pgr3-nx; PGR3 1,136 samples, Katamari 3,014; shares of the main thread's machine-code samples):
+
+| The sample is on | PGR3 | Katamari |
+|---|---|---|
+| a load whose address was itself just loaded from memory (a chain link) | 23.6 % | 25.9 % |
+| of them, two / three loads feeding each other in a row | 6.5 / 0.2 % | 4.7 / 4.7 % |
+| a load whose address was known early | 21.0 % | 24.3 % |
+| a guest register loaded from the context, or a load through one just reloaded | 6.5 % | 3.6 % |
+| a spilled value reloaded from the host stack, or a load through one | 7.6 % | 3.5 % |
+| not a load | 40.2 % | 42.6 % |
+
+Chain links are 2.5 ms of PGR3's main thread a frame (12 % of it) and 22 % of Katamari's main thread. No single guest register stands out
+in the context reloads (r3 0.8 %, r4 0.6 %, r1 0.3 %). Ideas against the chains, none tried: the pointer guessed from the last visit and
+checked by a predicted branch (the trail found 86 to 100 % of visits repeat), host function pointers beside the vtables, hot pointer fields
+kept little-endian at every site that touches them.
+
+**Tried and taken out: the trail** (base ports 779-790, 2026-12-15): the base's predictor that learns the order of the game's loads as it runs,
+with PGR3's own list (339 loads from the recorder's census, no `fan` rules) and the base's settings (2 threads, a look every 100 us). The parked
+eight-car Tokyo grid, the console's normal clocks, a full shader cache, two runs of each, ms of CPU a frame:
+
+| Thread | Trail on | On the list, `memory_trail = false` | Not on the list | The build before port 787 |
+|---|---|---|---|---|
+| Main | 21.73 / 21.65 | 21.17 / 21.21 | **20.91 / 20.93** | 21.54 / 21.29 |
+| Render | 30.13 / 30.25 | 29.81 / 29.80 | 30.05 / 29.89 | 29.40 / 29.28 |
+| Sound control (`XT@8228E150`) | 2.54 / 2.54 | 2.58 / 2.58 | 2.48 / 2.49 | 2.42 / 2.41 |
+| Animation (`XT@822819E8`) | 10.51 / 10.55 | 10.53 / 10.46 | 10.52 / 10.55 | 10.46 / 10.49 |
+| The trail's helper | 5.64 / 5.71 | 0 | 0 | 0 |
+
+It learns the order almost perfectly (the main thread 100.0 % "as the last time", 1.08 M visits a second; animation 89.5 %; in a race sound
+control 96.5 %, 1.8 M visits) and is still slower: the main thread +0.5 ms on, +0.3 ms with only its loads in the code, and the helper 17 % of a
+core. Out of the list. A driven race shows none of this: there the GPU sets the pace (43 to 72 ms a frame).
+
+**Tried and taken out: numbers that pick a pointer from a table** (`index`, 2026-12-14). What is left waits mostly in an expression graph
+(`sub_823BBE18`, `sub_823BB6E0`, `sub_823BA318`, `sub_823B9F60`: a node's inputs are 16-bit numbers of nodes, looked up in a table, each
+evaluated through its vtable). A rule kind that looks up the next number's node was written for it, into the code, the model and the search (203
+such places in the game, tests passed). At best -0.7 % of the main thread on its own, and 0.3 to 3 % **slower** on top of the rules
+above: the nodes lie in memory about in the order they are evaluated, so "so many bytes ahead" gets there for less.
+
+## The shader predictor with today's renderer (2026-12-15)
+
+The packed vertices and the raw vertex inputs changed most vertex shaders' keys, so no older cache fits. A driven race with a cache made for the
+parked grid alone compiled the rest as it went: 2 to 6 fps. Counted against that race's own log (153 shaders compiled while it ran):
+
+| Cache made from | Shaders | Of the 153 |
+|---|---|---|
+| The lists of 3 December and the parked grid, predicted | 8,852 | 30 |
+| The same with `--generic` | 11,256 | 99 |
+| And a race recorded in the emulator (an eight-car Tokyo night race, `banjo_deko3d_variant_log = true`) | 12,222 | 131 |
+| And the console's log (`--runtime-log`) | 12,418 | 153 |
+
+A city the new lists had never seen (London, alone, in the emulator, the car stopped at a barrier) asked for 66 shaders that were not shipped; the
+last cache had 62 of them. With London's own list it is 12,646 shaders, 55 MB.
+
+**But record on the console.** The next race on the console (an eight-car Tokyo night race with that cache) still compiled 333 shaders: 699 of its
+906 were in the cache, and nearly all the rest differ in the game's own on/off constants (1128-1156; 1148 above all), which the emulator's save and
+settings set otherwise. None of them made a draw wait (the generic versions drew meanwhile), but the compiles took about 550 s of a core. With that
+run's `pipeline_list.bin`, `deko3d_variants.txt` and log the cache is 13,390 shaders, 57 MB, and has all 906.
+
+**Testing on the console: a driven race starves the system core.** In an eight-car race core 3 is 0.4 to 12 % idle (`system core 3: idle` in
+rex_profile.log; 50 to 60 % before the start): `Audio Worker c0` and `renut stage` run there at 0x2B / 0x2E. The console's own network then
+answers one ping in three, sys-botbase and FTP time out, and rex_profile.log has no report from the race (its writer is at 0x3B on that core).
+The two races that lost it (2026-12-15) compiled hundreds of shaders in the background (684 and 333 the prebuild waited for, `uam compile` at
+0x2B on core 2); the one that kept it, 97. Both left the game running (the closing presses were lost). The renderer's 10 s lines in the log still come. Use the parked grid for CPU comparisons, and read a race from the renderer's lines.
+
+So after a change to the vertex layout: a race in the emulator (the layouts), then one on the console, both with `banjo_deko3d_variant_log = true`.
+Their `pipeline_list.bin` for `--sample`, `--list` and `--raw-inputs`, their `deko3d_variants.txt` for `--variants`, the console's log for
+`--runtime-log`.
+
+    python tools/deko3d_variant_predict.py --sample NEW --sample OLD --table out/deko3d_shaders/shader_cache_deko3d.cpp \
+      --glsl out/deko3d_shaders/glsl_opt --out predicted.txt
+    python tools/deko3d_variant_cache.py --list NEW --list OLD --predicted predicted.txt --raw-inputs NEW --variants deko3d_variants.txt \
+      --runtime-log renut.log --shipped-only --generic --code-copy 4:6 --glsl out/deko3d_shaders/glsl_opt --jobs 10 --out deko3d_shaders.bin
+
+## Loads and branches: what can be predicted (2026-12-15)
+
+The user: "I need crazy innovative ideas to overcome this cost", "try all 6 in one build", then "how do we predict single slow loads",
+"spend your effort here: value feeds a comparison or test ... the branch's direction", "figure out what the game is actually waiting on in
+terms of memory". What was built, what the console said, and what is left.
+
+### Pointer guesses (tools/value_guess.py): no gain, the rules are empty
+
+A load whose value is a pointer the next load needs was given a guess (the value it had the last time, a word per rule), the next load
+started from the guess, and the guess checked against the load behind it (`REX_VG_LAST` / `REX_VG_SLOW`; 287 rules from the PC recording).
+In-run A/B 453 on the parked grid, 22 windows of 4 s each way, the corrected macro (build vg2: the off half does no bookkeeping either):
+
+| | Main thread, ms a frame | All threads |
+|---|---|---|
+| Guesses on against off | -0.02 (middle half -0.06 to +0.02) | +0.05 (-0.2 to +0.3) |
+| Diagnostic 454: the same 287 loads two cycles later, guesses off | +0.20 (+0.12 to +0.23) | +0.4 |
+
+Nothing. The first build (vg1) had shown -0.26 ms, but its off half still stored the memo: an upper bound, not a gain. The diagnostic says what
+there was to win: two cycles at every one of those loads are 0.2 ms of the main thread, and a guess saves about that while its own load,
+compare and branch cost as much. The cache model had said the same beforehand (guesses 100.05 to 101.6 % of the cycles; guesses that are
+never wrong and cost nothing 99.7 %). The pass stays (CMake RENUT_VALUE_GUESS, the test), `value_guess.txt` has no rules.
+
+Also in that round: the game's memory is on 2 MB blocks already (base, 2026-11-05; the `[tlb]` lines: every view within 2.3 ns of the best
+but +0xE0000000, +34.9 ns, 7 % of the accesses: the model's page-walk share is 0.002 %, left); 66 virtual-call sites promoted from a PC
+census (`app/indirect_promotions.txt`, 89 % of the calls); flipped fields and a scout were dropped on the diagnostic above.
+
+### What the game waits for (the cache model over a recorded race, tools/miss_replay.cpp)
+
+Three one-second traces of an eight-car Tokyo night race with today's 108 prefetch rules. A thread's share is of all the modelled waiting:
+main 35 %, sound control 30 %, animation 21 %, audio mixing 11 %; in its own time the main thread waits 17 %, sound control 23 %, animation 25 %.
+
+| What is read | Thread | Share of the waiting | The data |
+|---|---|---|---|
+| Animation keys: the binary search over a track's key times, then the key (`sub_8225FA20`) | animation | 10.7 % | 905 KB, 14,500 lines |
+| The sound engine's graph: each node's first word, then its fields (seven functions around `sub_823BB6E0`) | sound control | 17 % | about 1 MB |
+| Sample buffers (`sub_82410420`, `sub_82412BF8`) | audio mixing | 4.2 % | 700 KB, in order |
+| Streamed data being unpacked (`sub_821B0AA8`) | streaming | 2.2 % | 1.8 MB, in order |
+| The track's object table, a byte an object (`sub_82251088`) | main | 1.7 % | 378 KB |
+
+The cause is size: a core's first cache is 32 KB and the second 2 MB for all four cores and the renderer, and the animation keys and the
+sound graph are about 1 MB each, read again every frame. `python tools/miss_wait_what.py` prints the table from a recording.
+
+### The branch census (app/src/cpu/branch_census.cpp, tools/branch_census.py)
+
+The Switch's counters are closed to programs, so the numbers come from a PC census build (-DRENUT_BRANCH_CENSUS=ON, after
+`python tools/branch_census.py --gen app/generated`; `--restore` after it): every conditional branch and table jump of the generated code goes
+through models of a branch predictor, a set a thread: two bits a branch by its address, the same counters picked by the address and the last
+12 or 16 outcomes, and for a table jump its last target and its target after the same two jumps. `logs/branch_census.txt` every 15 s;
+`logs/branch_census.go` starts the counts again. `tools/branch_report.py` and `tools/branch_shape.py` read it. A wrong guess is taken as
+16 cycles of the A57 (15.7 ns).
+
+An eight-car Tokyo night race, 96 s, 658 game frames (the census build is slow; the main and animation threads work by the frame, the sound
+threads by the clock):
+
+| Thread | Branches a frame | Wrong: by the branch alone | 12 outcomes | 16 outcomes | ms a frame (12 / 16) |
+|---|---|---|---|---|---|
+| Main | 878,000 | 8.2 % | 8.0 % | 4.6 % | 1.22 / 0.75 |
+| Animation | 229,000 | 17.3 % | 8.9 % | 7.3 % | 0.32 / 0.26 |
+| Streaming (two threads) | 223,000 | 8 to 20 % | 8 to 14 % | 5 to 12 % | 0.44 / 0.35 |
+| Audio mixing | 637,000 | 5.1 % | 1.9 % | 1.6 % | 0.19 / 0.16 |
+| Sound control | 75,000 | 8.4 % | 7.7 % | 3.1 % | 0.09 / 0.04 |
+
+The main thread's are spread thin: 8,401 branches, 18 of them a quarter of the wrong guesses, 105 half, 553 three quarters. By what the branch
+skips: another block 38 %, stores or calls 23 %, a table jump 16 % (42 switches; five hold most: 823499D4, 82246798, 82257668, 82208C70,
+82246B10, the script evaluators' dispatch), one to three register moves 12 % (853 branches: the only ones a select could replace, and 3 % at
+coin-flip branches), the rest loops and returns. No single change there is worth more than about 0.1 ms.
+
+The one concentrated branch is the rotation sampler's search, `sub_8225FA20` at 8225FA7C: 35,000 times a frame, taken 51 %, wrong 47 % by
+itself and 28 % with history: 0.15 ms a frame, and its loop's end (8225FA94) another 0.05. The translation sampler's search has two keys on
+most tracks and is guessed right (2 to 5 % wrong).
+
+### The key search: the next record's lines a record early, and a select (tools/key_search.py)
+
+Where the memory and the branches meet. On the parked grid the console's profile has 59 % of the animation thread's samples in
+`sub_8226E568`, and 16 % of the thread's (1.6 ms a frame) on two instructions of the rotation sampler inlined there: the search's `ldrh`
+(344 of 3,725 samples) and the key's load behind it (252). The peek of the next record's header by today's prefetch rule is another 58.
+
+**What does not predict it.** A track's own last answer: on the recording the answer is the same as the track's last one 9 % of the time
+and more than eight keys away 75 % (the same clip is sampled by several objects at their own times, and a frame moves on by more than a
+key). The attempt of 2026-12-02 (docs/pgr3-natives-worker-main.md) remembered each track's answer and loaded the search's path in front of
+the search: no lead, the same misses a few instructions earlier, slower.
+
+**What does.** The caller samples a row of 52-byte records at one time t, rotation and then translation of each. The next record's answer
+lies about as far through its keys as this one's: guessed as (lo + 1) * n' / n - 1, the guess is within 4 keys of the answer 55 % of the
+time and within 16 for 93 % (counts: median 192, 546 at most; 2 % of neighbours have the same count). The search's path to the guess is
+the search's path to the answer except at its last steps, so the lines of the middles down to a range of 32 times, the two ends of that
+range and the key's line with its nearer neighbour are 95.7 % of the lines the next search reads and 89.7 % of its keys' lines, for 4.9
+prefetches a search (it reads 3.8 lines). They are asked for when this record's search has its answer: this record's key decoding and its
+translation track lie between the prefetch and the use.
+
+The pass (`app/src/cpu/hot/key_search.txt`: the loop's address, the bytes to the next record's track, the keys' offset and size) reads the
+loop's registers from its statements and refuses a loop that is not this search statement for statement; all it adds are lines:
+`REX_KS_AT` (the track and its count, where the times' pointer is loaded), `REX_KS_NEXT` behind the loop, and `REX_KS_PICK` in front of the
+search's two-armed step: the same two assignments by a mask, then a jump over the original statements, which stay in the text and run when
+the part is off. The next record's three words are read only on the page this record's were just read from. Nothing the search computes
+changes: `python tools/tests/key_search_test.py` runs the marked statements against themselves on 22,433 searches of arrays of 1 to 300
+keys (registers, flags and probes the same with the select and with the branch; every line a search reads was asked for when the guess is
+the answer) and compiles the block for the Switch with -Wall -Werror. The whole generated code has two loops of this shape, the two
+samplers; the translation sampler's has two keys on most tracks and branches the predictor gets right, and has no rule.
+
+**The console** (build ks2, the parked grid, in-run A/B, 22 or 23 windows of 4 s each way, CPU 1020 / GPU 460.8 / memory 1600 MHz;
+"other threads" is all threads less main, render and stage: the animation thread and the sound's):
+
+| A/B | Other threads, ms a frame (middle half) | Main thread | Kept |
+|---|---|---|---|
+| 1, control | -0.03 (-0.20 to +0.24) | -0.02 | |
+| 455, the next record's lines a record early | **-1.49** (-1.74 to -1.26) | +0.01 | yes |
+| 456, the search's branch as a select | +0.03 (-0.32 to +0.21) | -0.02 | no: the rule has no `select` |
+| 457, the prefetches into the first cache, against the second only | -0.59 (-0.82 to -0.46) | +0.02 | the first cache |
+| 458, the header of the record after the next asked for too | +0.04 (-0.28 to +0.25) | 0.00 | no: taken out |
+
+The animation thread's 10.1 ms a frame becomes about 8.6. The frame rate does not move (the render thread holds it).
+
+### The same scene at two processor clocks (2026-12-15)
+
+The system refuses an application's request for its boost configurations in handheld (`apmSetPerformanceConfiguration`: 0x494 for
+0x92220009 / 0x9222000B and for 0x9222000A / 0x9222000C; `appletSetCpuBoostMode` answers 0 and moves nothing), so `pgr3_diag_cpu_boost`
+measures nothing on this console. The user's own overclock did it instead: stand_ks2 ran at CPU 1020 MHz and stand_clk3 (the same
+scene, the next build) at CPU 2397 MHz, the memory at 1600 MHz in both (GPU 460.8 and 1228.8). With time = C / clock + M, M is the part
+that does not follow the processor's clock: waiting for memory, and whatever else takes a fixed time (system calls, timed waits):
+
+| Thread | ms a frame at 1020 MHz | at 2397 MHz | Ratio (2.35: all of it follows the clock) | Does not follow the clock |
+|---|---|---|---|---|
+| renut render | 29.23 | 13.71 | 2.13 | 8 %, 2.2 ms |
+| Main | 20.35 | 11.30 | 1.80 | 23 %, 4.6 ms |
+| Animation (XT@822819E8), the key search's prefetches in | 9.62 | 4.45 | 2.16 | 7 %, 0.6 ms |
+| Audio Worker | 7.24 | 3.95 | 1.83 | 21 %, 1.5 ms |
+| renut stage | 4.58 | 2.16 | 2.12 | 8 %, 0.4 ms |
+| rnbg ring cleaner | 2.66 | 1.80 | 1.48 | 44 %, 1.2 ms (it sleeps and polls) |
+| Sound control (XT@8228E150) | 2.39 | 1.55 | 1.54 | 39 %, 0.9 ms |
+
+Two builds and two GPU clocks, so a few per cent either way; but the order is clear: the main thread has the most time that a faster
+processor does not shorten (4.6 ms, the game's own code and the renderer's recording of its calls together), then the audio worker
+and the sound control thread; the animation thread, with the key search's lines asked for early, has little left.
+
+**The rule search on the new recording** (tools/prefetch_tune.py with `--logs`, from the 108 rules): 26 more rules, the modelled cycles
+gone 14.55 % -> 15.96 % on the traces searched and 14.70 % on a trace it did not see. Not taken: a tenth of a per cent of the model is
+below what the console's A/B can show.
+
+### The main thread's time that does not follow the clock, by function (the user: "figure out the functions")
+
+A matched pair, `python tools/pgr3_profile_two_clocks.py stand_ks2 out/prof/ks2.elf stand_ks2oc out/prof/ks2.elf`: the same build (ks2)
+on the parked grid at CPU 1020 MHz (51 reports, 7,066 samples of the thread) and at 2397 MHz (36 reports, 2,695 samples), the memory at
+1600 MHz in both. The thread: 20.35 -> 11.21 ms a frame, 4.44 ms (22 %) not following the clock; the game's recompiled code 10.06 -> 5.85
+(2.74 ms, 27 %), the port's own code 8.81 -> 4.56 (1.41 ms, 16 %), the hand natives 1.49 -> 0.80 (0.29 ms).
+
+| Family | Functions | ms at 1020 MHz | at 2397 MHz | Does not follow the clock |
+|---|---|---|---|---|
+| Game: the scene interpreter (82246000-8224BFFF: sub_82246730, sub_82249D70, sub_82246A88, ...) | 19 | 3.96 | 2.15 | 0.80 +-0.18 ms |
+| Port: state calls (SetTexture, Rr6Bind, SetIndices, the map lookups) | 72 | 3.36 | 1.78 | 0.62 +-0.17 |
+| Port: handing draws to the render thread (QueuePrefetchedPlain, CaptureDelta, QueueDraw, records) | 19 | 4.05 | 2.02 | 0.51 +-0.18 |
+| Port: other | 103 | 2.16 | 1.11 | 0.32 +-0.14 |
+| Game: the track's object table (sub_82251088 and two more) | 3 | 0.45 | 0.37 | 0.30 +-0.07 (67 % of its time) |
+| Game: 8234xxxx (sub_82349870's hash lookups) | 7 | 0.21 | 0.26 | 0.29 +-0.06 |
+| Game: 8215xxxx (sub_82156F28, sub_8215F850, sub_82157EF8) | 10 | 0.40 | 0.33 | 0.28 +-0.07 |
+| Game: 8223xxxx (sub_82235888, sub_82233480) | 12 | 0.81 | 0.45 | 0.18 +-0.08 |
+| Game: 821Cxxxx (sub_821CE950) | 17 | 0.32 | 0.23 | 0.17 +-0.06 |
+| Game: 8217xxxx | 17 | 0.14 | 0.14 | 0.13 +-0.05 |
+| Game: its D3D library (823C0000-823DFFFF) | 50 | 0.81 | 0.37 | 0.05 +-0.08 |
+
+The single functions: sub_82251088 0.27 +-0.07 ms (0.42 -> 0.34), QueuePrefetchedPlain 0.27 +-0.09 (0.80 -> 0.50), sub_82246730 0.21 +-0.07,
+sub_82349870 0.19 +-0.05 (0.12 -> 0.16), sub_82249D70 0.19 +-0.08, SetTexture 0.17 +-0.06, sub_82246A88 0.16 +-0.08, sub_82156F28 0.10,
+sub_8215F850 0.10, sub_82235888 0.09, the unordered map's lookup 0.09, sub_82233480 0.09. Fifteen functions are more than two standard
+errors above zero, 1.9 ms together; the 620 functions sampled have the rest in hundredths. No function has a tenth of it.
+
+What they read (the PC recording of a race; the grid is another scene, so by kind only): the object table pass reads one byte of each
+object over 378 to 473 KB (27 % of those loads miss the first cache); the interpreter follows node pointers over 60 to 100 KB a function
+(`lwz r10,0(r29)` in sub_82246A88 misses 49 %, `lhz r10,0(r31)` in sub_82246730 15 %); sub_82349870 and sub_82347240 are hash buckets and keys.
+The port's part is lines that travel between the main thread's core and the render thread's: each of the 3,441 draws is written into a ring
+slot the render thread emptied, and the state records it reads back.
+
+### Prefetches in those functions (the user: "any more prefetches we can add in the 15 functions?")
+
+Inside the fifteen functions that are clearly above zero in the two-clock table, by instruction (the same two profiles), the time that
+does not follow the clock is concentrated in two: `sub_82251088` (two loads, 0.14 ms each: a visited record's byte at +4 and its word at
++48 / +96) and `QueuePrefetchedPlain` (0.29 ms on the exchange of a ring run's state word, RingRunAppend's). The others have it a sample an
+instruction: the interpreter's node loads, `sub_82349870`'s buckets (no address before the hash is made), the rest too thin to place.
+
+**Rules that never ran.** Five rules of prefetch_ahead.txt sit in functions the console runs as hand natives, written before the rules
+were found: `sub_82251088` (82251134 ahead 192 and 256, 822511F0 ahead 104), `sub_8239A5D0` (8239A670 ahead 192), `sub_8239D0E0` (8239D13C
+ahead 327f). A native is not marked by tools/prefetch_ahead.py.
+
+What was built, each with a bit of `g_pgr3_ks_mode` and an in-run A/B target, and the console's word (build pf1, the parked grid,
+**CPU 2397 / GPU 1228.8 / memory 1600 MHz**, 22 or 23 windows of 4 s each way; the log of so long a run rotates: `logs/renut_N.1.log` is its
+first part):
+
+| A/B | What | Main thread, ms a frame (middle half) | Other threads | Kept |
+|---|---|---|---|---|
+| 1 | control | +0.02 (-0.03 to +0.03) | +0.08 (-0.04 to +0.28) | |
+| 458 | `sub_82251088`'s native: the next visited record's three lines, found in the bitmap, a whole entry early (pgr3_hand_main2.h) | **-0.23** (-0.28 to -0.20) | -0.10 | yes |
+| 459 | the draw run's lines taken for writing at QueueDraw's start (`render_thread::PrefetchRunAppend`) | -0.04 (-0.08 to 0.00) | -0.03 | yes: small |
+| 462 | the audio natives' two lost rules (pgr3_hand_audio_fx.h) | -0.03 | -0.10 (-0.22 to -0.03) | yes: small |
+| 460 | six stride rules of the rule search (tools/prefetch_try.py, group 1) | -0.01 (-0.04 to +0.04) | +0.17 | no |
+| 461 | four learned-order rules of it (group 2) | **+0.10** (+0.07 to +0.14) | +0.05 | no |
+| 455 | the key search's prefetches again, at this clock | +0.03 | -0.78 (-0.86 to -0.62) | (1.49 at 1020 MHz) |
+
+tools/prefetch_try.py is how a rule gets an A/B without a second build: a rule named in app/src/cpu/hot/prefetch_try.txt (and in
+prefetch_ahead.txt, whose pass writes the statement) has its statement wrapped in `REX_PF_TRY(group, ...)`, which looks at the word's bit.
+
+## The Music Volume setting (2026-12-15, the user: "the music volume setting does nothing ... even if you turn the music to 0")
+
+**What the game does.** Its music (the front end's MP3, the radio's WMA) plays as XMP title playlists, and the only volume it ever gives
+XMP is 0.0, once, as it takes the playback controller (`sub_82290038` -> `sub_82459D58` -> `sub_82459A48`, message 0x7000C; the
+generated code has no other call). The Music Volume of Options > Sound > Basic Options goes into its sound engine (the engine's variable
+"MusicVolume"; pause, fades and ducking come out of the graph as "MusicVolumeOut"), and the engine's update (`sub_823A05C0`, on the sound
+thread, under its lock) calls `sub_82293598(f1 = the volume, r4 = set it even if unchanged)`: that keeps it at 0x82796F70 and, when it
+changed, sets it times the float at 0x82796F68 on the music's voice (the object at 0x82796860, through `sub_82413DD8`), with the line
+"setting music volume to %.2f"; with the byte at 0x82796F5B set it sets 0.0 there. On the console that voice plays the playlist. Here
+the host's decoder plays it (rex/audio/wma_player.cpp) at `xmp_volume_override` (1.0: XMPSetVolume's 0.0 would mute it), so the voice's
+volume reached nothing.
+
+**The fix.** `app/src/cpu/pgr3_music_volume.cpp` hooks `sub_82293598`: the game's function runs as it stood, then the volume it means for
+the voice becomes the host player's scale (`rex::audio::WmaPlayer::SetTitleScale`, new in the SDK: a gain beside the player's own, any
+thread, a change spread over the 256-sample frame). Key `pgr3_music_volume` (true). The log has "[pgr3] the game's music volume: x" at
+the first value and at each change of 0.05.
+
+**What the game asks for.** PC, the menu's slider driven by an input script from 10 to 0 and back (out/pc_runs/music1): 0.25 at 10, then
+0.16, 0.09, 0.04, 0 and up again: (slider / 20) squared. So the game's loudest music is a quarter of the decoder's full scale, a
+quarter of what this port played until now (always 1.0).
+
+**The level.** The user, told of that: "the games original balance is a bit quiet could you return the original since the volume slider
+works now". `pgr3_music_volume_gain` (4.0) is a factor on the game's volume, the result held at 1.0: Music Volume 10 plays at full scale as
+before, 5 at a quarter, 0 silent, and the pause and the fades keep their shape. 1.0 is the game's own balance.
+
+**Other games.** The SDK half is the base's to take. PGR4 has the same engine's names in its image (MusicVolume, MenuMusicVolume,
+UIMusicVolume, UIMusicVolumeOut, MusicVolumeOption) but not the "setting music volume" line: its setter has to be found from its own
+XMPSetVolume call and those names.
+
+On the PC build the front end's music restarts every five seconds ("0.0 s of audio decoded (Opus)" for PGR3_UI_music.mp3's stand-in):
+seen in these runs, not looked into (the console plays it).

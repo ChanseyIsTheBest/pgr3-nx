@@ -29,6 +29,7 @@
 // ilomilo-nx (2026-11-25): ilomilo_physical_census
 #include <chrono>
 #include <map>
+#include <memory>  // port 618: std::make_shared
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -49,9 +50,12 @@
 #include "renut_engine/gpu/guest/guest_records.h"
 #include "renut_engine/gpu/log.h"
 #include "renut_engine/gpu/backend/render_thread.h"
+#include "renut_engine/gpu/backend/queued.h"  // port 618: FlushDeferredVertices (f3_resolve_lock_readback)
+#include "renut_engine/gpu/guest/callbacks.h"  // port 618: RunReadyCallbacks
 #include "renut_engine/gpu/guest/resources.h"
 #include "renut_engine/gpu/render/surfaces.h"
 #include "renut_engine/gpu/render/textures.h"
+#include "renut_engine/gpu/render/resolved_va_table.h"  // port 618: GuestPixelWord
 #include "renut_engine/gpu/backend/video.h"
 
 using namespace renut::gpu;
@@ -165,6 +169,9 @@ void FreeHeader(u32 va) {
 // Resource data: XMemAlloc's physical path for its attributes (0x822346A8:
 // the alignment from bits 24-27, the protection from bits 28-29), then
 // XPhysicalAlloc (0x826F1FB8), which asks the kernel. 0 on failure.
+// PORTS (pgr4-nx's note with ports 575-578): kGameNoLargePagesVa and kHiZOwnerVa below are Beautiful Katamari's data
+// addresses. Move them with the game's hooks (pgr4-nx: 0x82C8A81C and 0x82C8B0C4, from its XPhysicalAlloc and its
+// CreateSurface / D3DResource_Destroy); left as they are, the renderer reads and writes words of another game's memory.
 constexpr u32 kGameNoLargePagesVa = 0;  // rr6-nx: none in XDK 2135 (zuma-nx);  // XPhysicalAlloc drops MEM_LARGE_PAGES while set (katamari-nx: 0x82DA3778->0x8315DFE0)
 
 u32 AllocPhysical(u32 size, u32 attributes) {
@@ -477,6 +484,19 @@ u32 CreateSurface(u32 width, u32 height, u32 format, u32 multisample, u32 parame
 }
 
 } // namespace renut::gpu::native
+
+// pgr3-nx (2026-12-15, base port 778): out here, not in the namespace below: the hooks at the end of the file declare them too,
+// and on the Switch a game function's name is an object now (rex/ppc/func.h), one for each namespace it is declared in.
+REX_IMPORT(__imp__sub_823D4220, Rr6GuestAddRefPgr3, u32(u32));  // pgr3-nx: RR6 sub_82254608 (struct)
+REX_IMPORT(__imp__sub_82030F38, Rr6GuestAddRefGw, u32(u32));  // pgr3-nx gw: gw.xex's
+REX_IMPORT(__imp__sub_823D47A0, Rr6GuestReleasePgr3, u32(u32));  // pgr3-nx: RR6 sub_82254B88 (struct)
+REX_IMPORT(__imp__sub_820314B8, Rr6GuestReleaseGw, u32(u32));  // pgr3-nx gw: gw.xex's
+REX_IMPORT(__imp__sub_823D4288, Rr6GuestGetTypePgr3, u32(u32));  // pgr3-nx: RR6 sub_82254670 (struct)
+REX_IMPORT(__imp__sub_82030FA0, Rr6GuestGetTypeGw, u32(u32));  // pgr3-nx gw: gw.xex's
+REX_IMPORT(__imp__sub_823D34A0, Rr6GuestCreateSurfacePgr3, u32(u32, u32, u32, u32, u32));  // pgr3-nx: RR6 sub_82252CB8 (struct)
+REX_IMPORT(__imp__sub_82035890, Rr6GuestCreateSurfaceGw, u32(u32, u32, u32, u32, u32));  // pgr3-nx gw: gw.xex's
+REX_IMPORT(__imp__sub_823D37A8, Rr6GuestSurfaceGetDescPgr3, void(u32, u32));  // pgr3-nx: RR6 sub_82252FC0 (struct)
+REX_IMPORT(__imp__sub_82035B98, Rr6GuestSurfaceGetDescGw, void(u32, u32));  // pgr3-nx gw: gw.xex's
 
 namespace {
 
@@ -799,12 +819,101 @@ u32 D3DIndexBuffer_Lock_hook(u32 buffer, u32 /*offset*/, u32 /*size*/, u32 /*fla
   return LockBuffer2099(buffer, LoadU32(buffer + d3d::kIndexBufferAddressOffset));
 }
 
+// Port 618 (f3-nx v1.0.0 / v1.0.1, YottaImoto/F3NX 5c276b60, its resource.cpp; the save thumbnails; f3_resolve_lock_readback,
+// textures.cpp, off): Fallout 3 resolves the frame into its "Screenshot RT" texture and locks the texture's surface
+// (D3DSurface_LockRect) to read the pixels on the CPU: the save's thumbnail. Renut keeps a resolve on the host, so the CPU
+// read what the memory held before (noise). A lock of the base level of a 32-bit 2D texture a resolve has written now
+// reads its texels back into guest memory first (ReadResolvedTextureLocked, after the work queued before the lock), in the
+// texture's layout (tiled or linear) and byte order, as the 360's resolve would have written them. Only the addresses
+// resolves wrote are looked at (MaybeResolvedTextureVa); each resolve is read back once. Hardened: no write outside the
+// level's bytes (GetTextureDataSizes) or past the guest's physical memory; a lock while a command buffer is recorded or the
+// renderer is not up reads nothing back.
+void ReadBackResolvedForLock(u32 texture) {
+  if (!ResolveLockReadbackOn() || !MaybeResolvedTextureVa(texture))
+    return;
+  const auto *header = GuestPtr<const d3d::BaseTexture>(texture);
+  if (!header || FormatBitsPerPixel(LoadU32(texture + 0x20)) != 32)
+    return;
+  const TextureFetch fetch = TextureFetch::FromHeader(header->Format);
+  if (fetch.Dimension() != TextureDimension::Tex2D)
+    return;
+  u32 width = 0, height = 0, depth = 0;
+  fetch.Size(width, height, depth);
+  if (!width || !height || width > 2048 || height > 2048)
+    return;
+  const TextureLevelLayout layout = GetTextureLevelLayout(fetch, 0);
+  if (layout.in_tail || !layout.pitch_texels || layout.pitch_texels < width)
+    return;
+  u32 base_bytes = 0, mip_bytes = 0;
+  GetTextureDataSizes(fetch, base_bytes, mip_bytes);
+  const u32 physical = (layout.page << 12) + layout.offset;
+  if (layout.offset >= base_bytes || uint64_t(physical) + (base_bytes - layout.offset) > 0x20000000ull)
+    return;
+  const u32 level_bytes = base_bytes - layout.offset;
+  auto *dest = GuestPhysicalPtr<u8>(physical);
+  auto &s = State();
+  const u32 device = native::GlobalDevice();
+  if (!dest || !s.host_ready || s.shutting_down.load(std::memory_order_acquire) ||
+      (device && IsRecordingCommandBuffer(device)))
+    return;
+  // After the draws and the resolve queued before the lock.
+  if (device)
+    FlushDeferredVertices(device);
+  RunReadyCallbacks();
+  struct Readback {
+    u32 texture = 0, width = 0, height = 0;
+    std::vector<u32> words;
+    bool done = false;
+  };
+  auto readback = std::make_shared<Readback>();
+  readback->texture = texture;
+  readback->width = width;
+  readback->height = height;
+  render_thread::Queue([readback] {
+    readback->done = ReadResolvedTextureLocked(readback->texture, readback->width, readback->height, readback->words);
+  });
+  render_thread::Drain();
+  // Once per resolve: its next resolve notes it again (a texture freed and its address reused is not read back for a
+  // resolve of the old one).
+  ForgetResolvedTextureVa(texture);
+  if (!readback->done || readback->words.size() < size_t(readback->width) * readback->height) {
+    static std::atomic<uint32_t> failed{0};
+    if (failed.fetch_add(1, std::memory_order_relaxed) < 8)
+      RGPU_INFO("[thumbnail] resolved texture {:08X} ({}x{}) not read back: no readable host texture for it "
+                "(f3_resolve_lock_readback)", texture, width, height);
+    return;
+  }
+  // The words are the bytes FF RR GG BB: the guest pixel as an 8in32 texture holds it; stored in the texture's own byte
+  // order (resolved_va_table.h GuestPixelWord).
+  const u32 endian = fetch.Endian();
+  const bool tiled = fetch.Tiled();
+  uint32_t outside = 0;
+  for (u32 y = 0; y < readback->height; ++y) {
+    for (u32 x = 0; x < readback->width; ++x) {
+      const u32 v = thumbnail::GuestPixelWord(readback->words[size_t(y) * readback->width + x], endian);
+      const u32 at = tiled ? TiledOffset2D(x, y, layout.pitch_texels, 2) : (y * layout.pitch_texels + x) * 4u;
+      if (uint64_t(at) + 4 > level_bytes) {
+        ++outside;
+        continue;
+      }
+      std::memcpy(dest + at, &v, 4);
+    }
+  }
+  static std::atomic<uint32_t> logged{0};
+  if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+    RGPU_INFO("[thumbnail] resolved texture {:08X} read back for a CPU lock: {}x{} ({}, pitch {}, endian {}), first "
+              "pixel {:08X}, {} pixels outside the level skipped (f3_resolve_lock_readback)", texture, readback->width,
+              readback->height, tiled ? "tiled" : "linear", layout.pitch_texels, endian, readback->words[0], outside);
+}
+
 // D3D::LockSurface(D3DBaseTexture*, ArrayIndex, Level, Flags, DWORD *pAddress,
 //     DWORD *pRowPitch, DWORD *pSliceBytes, DWORD *pTailOffset) [0x8263E420]:
 // the row pitch reported is per row of blocks. (The first release had an
 // unused 0 second argument, which TU3's build dropped.)
 void LockSurface(u32 texture, u32 slice, u32 level, u32 flags, u32 &address, u32 &row_pitch,
                  u32 &slice_bytes, u32 &tail_offset) {
+  if (level == 0 && slice == 0)
+    ReadBackResolvedForLock(texture);  // port 618 (f3_resolve_lock_readback, off: nothing)
   const Subresource sub = SubresourceLayout(texture, slice, level);
   const u32 dword1 = LoadU32(texture + 0x20);
   u32 block_width, block_height;
@@ -1453,18 +1562,12 @@ u32 D3DDevice_CreateIndexBuffer_hook(u32 length, u32 usage, u32 format) {
 // Renut's texture and surface caches): SetTexture, the locks, SetRenderTarget, SetDepthStencilSurface, Resolve. Renut's own
 // objects (vertex and index buffers, declarations, shaders, the automatic surfaces: OwnsHeader or a record) keep Renut's
 // AddRef and Release.
-REX_IMPORT(__imp__sub_823D4220, Rr6GuestAddRefPgr3, u32(u32));  // pgr3-nx: RR6 sub_82254608 (struct)
-REX_IMPORT(__imp__sub_82030F38, Rr6GuestAddRefGw, u32(u32));  // pgr3-nx gw: gw.xex's
 static inline u32 Rr6GuestAddRef(u32 a0) {
   return ::pgr3::title::IsGeometryWars() ? Rr6GuestAddRefGw(a0) : Rr6GuestAddRefPgr3(a0);
 }
-REX_IMPORT(__imp__sub_823D47A0, Rr6GuestReleasePgr3, u32(u32));  // pgr3-nx: RR6 sub_82254B88 (struct)
-REX_IMPORT(__imp__sub_820314B8, Rr6GuestReleaseGw, u32(u32));  // pgr3-nx gw: gw.xex's
 static inline u32 Rr6GuestRelease(u32 a0) {
   return ::pgr3::title::IsGeometryWars() ? Rr6GuestReleaseGw(a0) : Rr6GuestReleasePgr3(a0);
 }
-REX_IMPORT(__imp__sub_823D4288, Rr6GuestGetTypePgr3, u32(u32));  // pgr3-nx: RR6 sub_82254670 (struct)
-REX_IMPORT(__imp__sub_82030FA0, Rr6GuestGetTypeGw, u32(u32));  // pgr3-nx gw: gw.xex's
 static inline u32 Rr6GuestGetType(u32 a0) {
   return ::pgr3::title::IsGeometryWars() ? Rr6GuestGetTypeGw(a0) : Rr6GuestGetTypePgr3(a0);
 }
@@ -1473,13 +1576,9 @@ REX_IMPORT(__imp__sub_82031050, Rr6GuestDestroyGw, void(u32));  // pgr3-nx gw: g
 static inline void Rr6GuestDestroy(u32 a0) {
   return ::pgr3::title::IsGeometryWars() ? Rr6GuestDestroyGw(a0) : Rr6GuestDestroyPgr3(a0);
 }
-REX_IMPORT(__imp__sub_823D34A0, Rr6GuestCreateSurfacePgr3, u32(u32, u32, u32, u32, u32));  // pgr3-nx: RR6 sub_82252CB8 (struct)
-REX_IMPORT(__imp__sub_82035890, Rr6GuestCreateSurfaceGw, u32(u32, u32, u32, u32, u32));  // pgr3-nx gw: gw.xex's
 static inline u32 Rr6GuestCreateSurface(u32 a0, u32 a1, u32 a2, u32 a3, u32 a4) {
   return ::pgr3::title::IsGeometryWars() ? Rr6GuestCreateSurfaceGw(a0, a1, a2, a3, a4) : Rr6GuestCreateSurfacePgr3(a0, a1, a2, a3, a4);
 }
-REX_IMPORT(__imp__sub_823D37A8, Rr6GuestSurfaceGetDescPgr3, void(u32, u32));  // pgr3-nx: RR6 sub_82252FC0 (struct)
-REX_IMPORT(__imp__sub_82035B98, Rr6GuestSurfaceGetDescGw, void(u32, u32));  // pgr3-nx gw: gw.xex's
 static inline void Rr6GuestSurfaceGetDesc(u32 a0, u32 a1) {
   return ::pgr3::title::IsGeometryWars() ? Rr6GuestSurfaceGetDescGw(a0, a1) : Rr6GuestSurfaceGetDescPgr3(a0, a1);
 }

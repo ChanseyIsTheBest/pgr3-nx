@@ -1,0 +1,112 @@
+# pgr3-nx (2026-12-14): the memory predictor's rules for Project Gotham Racing 3 (tools/prefetch_ahead.py puts them into the
+# generated code; docs/memory-predictor.md). Found by tools/prefetch_tune.py on recordings of races in London, Tokyo (night) and
+# New York, seven opponents beside the car, and judged on one of Las Vegas that the search never saw: the model's main thread
+# -35 %, render thread -9 %, the third -3 %. docs/pgr3-notes.md, "The memory predictor".
+823A2BA4 array 8 0 48 104
+823A2BA4 lines -64
+8239A670 ahead 192
+823A2BE4 array 12 4 24
+8242E308 lines 52 168 204 116
+823BB720 ahead 40
+823BB788 ahead 64
+8241462C lines 944f 992f 1056f 2032f 3056f
+823A2BA8 ahead 192
+823AF4CC lines 548f
+8242E314 ahead 256
+8241B840 lines 8 120 57
+8225FA44 array 52 202f
+823BBE78 ahead 256f
+823BB6F8 ahead 128
+82251134 ahead 192
+8242D864 ahead 64
+822511F0 ahead 104
+823B5D24 ahead 64f
+823BB784 ahead 384f
+823BA3F4 ahead 128
+823BA36C ahead 64f
+82419900 lines 0 92 104
+8239D13C ahead 327f
+823BB044 ahead 128
+8242E260 ahead 70
+8225F8D0 lines 88
+82414660 lines 1456f 32f
+823BB78C ahead 512f
+823AF3D0 ahead -256
+8242D684 ahead 128
+8242D684 ahead 2192
+8242DFAC ahead 188f
+823AE624 ahead -64f
+8242DF08 ahead 64
+82413F1C ahead 128
+823B9FF8 ahead 64
+823BB1D8 ahead 44
+8242DFFC ahead 252f
+8242D860 ahead 128
+823BA358 ahead 64
+823BB810 ahead 384
+8242DF00 ahead 504
+8241461C ahead -128f
+823C0D78 ahead 128
+8238B3A4 array 32 136
+823BB70C ahead 64f
+8241CB3C ahead 64f
+8238C438 ahead 352
+823A91D0 ahead 64
+82250FE8 ahead 16
+82250FE8 ahead 128
+823BB788 ahead 128
+823B5D24 ahead 192f
+82413F1C ahead 64
+8242E314 ahead 384
+8242D864 ahead 128
+823BA3F4 ahead -128
+82250FE8 ahead 192
+823BB740 ahead -64f
+823BBE48 ahead 64
+823BF114 lines 2368 2428
+823BBE74 ahead 48
+8225F8C8 array 52 2
+8222E4F8 ahead 64
+823BA3F0 ahead 512
+823B9F98 lines 134f
+8242D860 ahead 64
+82250DB0 ahead 104
+82251134 ahead 256
+823A2BA4 lines 124
+823BA040 ahead 128
+823BF114 ahead 128
+822464DC ahead 64
+8241B9FC ahead 256f
+823A2BA8 ahead 512f
+823B46E4 ahead 232
+823BF07C ahead 512
+8242DF00 ahead 384
+82246E48 ahead 64
+82257640 ahead 48
+82257640 ahead 128
+8242E314 ahead 284
+822336D8 array 96 8 38
+8238C44C ahead -256
+8238C608 array 280 328
+822823A4 ahead 256
+8221E9F8 ahead 64
+8238CB08 array 24 48 0
+823BA36C ahead 192
+8241B840 ahead 844
+823BBE78 ahead 128
+8225827C ahead 56
+822798C0 ahead 64
+82263480 lines 544 656 800f
+82250FB8 ahead 64
+8238B3CC lines 140 208
+822657C0 lines 0 248 48 88 136f
+823C0D98 ahead -256
+82263258 lines 120f 148f 248f 48f
+823BB78C ahead -256
+82413E08 ahead 128
+8241B9FC ahead 6256f
+8242D858 ahead 64
+823A2B64 ahead 192
+823A2B58 lines 124 376 720
+8242DFAC ahead 1128f
+8241CB3C ahead 512f

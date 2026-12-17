@@ -14,6 +14,7 @@
 #include <atomic>
 #include <concepts>
 #include <cstddef>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,13 @@ class ByteStream;
 }  // namespace rex
 
 namespace rex::system {
+
+// Port 472 (2026-12-01, audio_client_workers): a mutex the calling thread holds and gives up while one of its guest
+// kernel waits blocks (XObject::Wait, SignalAndWait, WaitMultiple; not a poll), taken again before the wait returns
+// to the guest; nullptr (the default) = none. The Audio Workers run the guest render callbacks under one such mutex,
+// so their guest code never overlaps (as on the 360, where the callbacks run one after another) while their waits
+// for the guest mixer threads do.
+void SetMutexReleasedDuringGuestWaits(std::mutex* mutex);
 
 constexpr memory::fourcc_t kXObjSignature = memory::make_fourcc('R', 'E', 'X', '\0');
 
@@ -258,6 +266,16 @@ class XObject {
 
  private:
   std::atomic<int32_t> pointer_ref_count_;
+
+ protected:
+  // Game-code batch 4, idea 256: a semaphore's count word, when the kernel's imports may change it without a full wait or
+  // release (rex/thread/semaphore_word.h); null for every other object. Set once, before the object has a handle's user.
+  rex::thread::SemaphoreWord* fast_semaphore_ = nullptr;
+
+ public:
+  rex::thread::SemaphoreWord* fast_semaphore() const { return fast_semaphore_; }
+
+ private:
 
   Type type_;
   std::vector<X_HANDLE> handles_;

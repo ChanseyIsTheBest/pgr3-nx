@@ -1,13 +1,14 @@
 /**
  * @file    gpu/render/stream_cache_math.h
- * @brief   Ports 514-515 and 520 (sasrt-nx's 2026-12-03 hand-off): the kick copies' range lookup and notes, and the
- *          stream cache's room and overlap rules, apart from draw.cpp so tools/tests/stream_cache_math_test.cpp can
- *          check them.
+ * @brief   Ports 514-515, 520 and 536 (sasrt-nx's 2026-12-03 hand-off): the kick copies' range lookup and notes, and
+ *          the stream cache's room and overlap rules, apart from draw.cpp so tools/tests/stream_cache_math_test.cpp
+ *          can check them.
  */
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace renut::gpu {
 
@@ -69,6 +70,18 @@ inline bool RefusedRecently(uint64_t refused_frame, uint64_t frame, uint64_t win
   return refused_frame != UINT64_MAX && frame >= refused_frame && frame - refused_frame < window;
 }
 
+// pgr4-nx (2026-12-07, renut_whole_written_backoff): the frames a whole stream found written at 'streak' checks in a row
+// (on different frames) waits before its pages are read again: none below 'min_streak'; then 'first', doubling at each
+// further refusal, at most 'max'. 0: no wait (or 'first' or 'max' 0).
+inline uint64_t WrittenBackoffFrames(uint32_t streak, uint32_t min_streak, uint64_t first, uint64_t max) {
+  if (streak < min_streak || first == 0 || max == 0)
+    return 0;
+  uint64_t frames = first;
+  for (uint32_t i = min_streak; i < streak && frames < max; ++i)
+    frames *= 2;
+  return frames < max ? frames : max;
+}
+
 // Port 520, correcting port 515's sasrt_whole_no_overlap: whether a whole copy of 'bytes' is checked against the live
 // whole copies (and refused when it mostly overlaps one): at 'min_bytes' or more; at any size when it would take the
 // cache past 'cap'; and at any size once the cache holds 'pct' percent of the cap, but only while the cache is evicting
@@ -99,6 +112,71 @@ inline void AppendUnseen(List &list, const T *found, size_t n, size_t lookback) 
     if (!seen)
       list.push_back(found[i]);
   }
+}
+
+// Port 536 (sasrt-nx's patch 7, sasrt_renut_kick_fetch_notes): the range a vertex fetch constant's buffer gives the kick
+// copies' notes. 'index' is the fetch constant (64-95), w0 and w1 its two words as the device holds them. Below the
+// streams' first constant ('first_stream', d3d::kFirstVertexFetchIndex: 78) only a vertex fetch constant counts (type 3
+// in w0's low bits), not a texture's words. The range starts 'lead' bytes before the buffer (a fetch-data copy reads them
+// too: port 406's renut_fetch_lead_bytes) when the buffer starts at 'lead' or above. False, and 'out' untouched: no
+// address, no size, or an address past guest physical memory's 512 MB.
+inline bool KickFetchRange(uint32_t index, uint32_t first_stream, uint32_t w0, uint32_t w1, uint32_t lead,
+                           std::pair<uint32_t, uint32_t> &out) {
+  if (index < first_stream && (w0 & 3u) != 3u)
+    return false;
+  uint32_t va = w0 & ~3u, size = w1 & 0x3FFFFFCu;  // size: w1's 24-bit word count, in bytes
+  if (!va || !size || va >= 0x20000000u)
+    return false;
+  if (va >= lead) {
+    va -= lead;
+    size += lead;
+  }
+  out = {va, size};
+  return true;
+}
+
+// Port 536 (sasrt-nx's patch 7, sasrt_renut_kick_recording_notes): a recording's ranges for its runs: AppendUnseen's
+// rule, and never more than 'cap' entries in all (a runaway recording's later draws are left out: they read guest memory
+// at the kick, as before the recordings were noted). False once the cap is reached with entries to add (repeats or not).
+template <typename List, typename T>
+inline bool AppendUnseenCapped(List &list, const T *found, size_t n, size_t lookback, size_t cap) {
+  if (list.size() >= cap)
+    return !found || n == 0;
+  AppendUnseen(list, found, n, lookback);
+  if (list.size() <= cap)
+    return true;
+  list.resize(cap);
+  return false;
+}
+
+}  // namespace renut::gpu
+
+// Port 541 (wwe2k14-nx v1.0.1, its 0906b13f; hardened): the rules of renut_stream_volatile_skip and
+// renut_handover_min_texels, apart from draw.cpp so tools/tests/stream_cache_math_test.cpp can check them.
+namespace renut::gpu {
+
+// A vertex stream the game rewrites (a guest buffer it fills again before each draw) is converted at every flush, and
+// TrackConvertedStream hashed its whole range after each conversion for a copy that never came (WWE 2K14: 22-48 streams
+// a frame, almost none ever promoted). A stream whose bytes changed at kVolatileChanges conversions in a row is hashed
+// again only at every kVolatileProbe-th conversion; a probe that finds the bytes held puts it back on the normal path.
+constexpr uint32_t kVolatileChanges = 8, kVolatileProbe = 16;
+
+// Whether this conversion's hash is skipped: 'changes' is the run of conversions whose bytes had changed, 'seen' the
+// conversions counted before this one (0 on the first). With the rule off, never.
+inline bool VolatileStreamSkip(bool on, uint32_t changes, uint32_t seen) {
+  return on && changes >= kVolatileChanges && seen % kVolatileProbe != 0;
+}
+
+// The run after a hashed conversion: 0 when the bytes held, one more (saturating at 255) when they changed. The first
+// conversion of an entry has nothing to hold against and counts as a change.
+inline uint32_t VolatileChangesAfter(uint32_t changes, bool held) {
+  return held ? 0u : (changes < 255u ? changes + 1u : changes);
+}
+
+// Port 541 (renut_handover_min_texels): whether a colour hand-over may take a destination of width x height texels.
+// 'min_texels' <= 0: any size (the rule off); otherwise at least that many texels (the 64-bit product cannot overflow).
+inline bool HandOverSizeEnough(uint32_t width, uint32_t height, int64_t min_texels) {
+  return min_texels <= 0 || uint64_t(width) * uint64_t(height) >= uint64_t(min_texels);
 }
 
 }  // namespace renut::gpu

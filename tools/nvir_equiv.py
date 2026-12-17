@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pgr3-nx (2026-12-03, the user: "25 shader optimisations go"): are two GLSL texts the same shader once uam has compiled
+"""Port 537 (from pgr3-nx, 2026-12-03, the user: "25 shader optimisations go"): are two GLSL texts the same shader once uam has compiled
 them? Runs uam's final nv50 IR (UAM_IR_DEBUG=1, the code its Maxwell emitter takes: fused multiply-adds, ftz, the
 selects and branches as they will run) for both on thousands of random inputs at once and compares what each pixel
 writes, bit for bit (and whether it is discarded). The inputs: every interpolant, constant-buffer word and texel

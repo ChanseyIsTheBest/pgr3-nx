@@ -366,6 +366,20 @@ extern "C" void RexSwitchApmWatch(void) {}
 #endif  // REX_PLATFORM_SWITCH
 
 
+// pgr3-nx (2026-12-15, a diagnostic: pgr3_diag_cpu_boost): a performance configuration set as it stands, for the mode the console is
+// in: the same scene at two processor clocks, the memory's clock the same. Docked: 0x92220009 is CPU 1785 MHz and 0x9222000B CPU
+// 1020 MHz, the GPU at 76.8 MHz and the memory at 1600 MHz in both. Handheld (the docked pair is refused there, 0x494): 0x9222000A and
+// 0x9222000C, the same with the memory at 1331 MHz. (appletSetCpuBoostMode did not move the clocks under this port's own configuration.)
+extern "C" void RexSwitchApmDiagConfig(unsigned config) {
+  ApmPerformanceMode mode = ApmPerformanceMode_Invalid;
+  if (R_FAILED(apmGetPerformanceMode(&mode))) {
+    std::fprintf(stderr, "[apm] diagnostic: could not read the performance mode\n");
+    return;
+  }
+  const Result rc = apmSetPerformanceConfiguration(mode, config);
+  std::fprintf(stderr, "[apm] diagnostic: apmSetPerformanceConfiguration(mode %d, 0x%08X) -> 0x%X\n", int(mode), config, unsigned(rc));
+}
+
 extern "C" void RexSwitchApmCpuBoost(int mode) {
   if (mode <= 0) return;
   const Result rc = appletSetCpuBoostMode(ApmCpuBoostMode(mode));

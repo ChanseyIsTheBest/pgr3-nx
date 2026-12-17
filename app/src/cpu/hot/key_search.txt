@@ -1,0 +1,7 @@
+# pgr3-nx (2026-12-15): the key searches tools/key_search.py marks (its header has the story).
+#   <loop's address> <bytes to the next record's track> <the keys' offset from their pointer> <a key's bytes> [select]
+# The rotation sampler, sub_8225FA20: a record is 52 bytes, its rotation track's keys are 4 bytes each from their pointer + 4.
+# (The translation sampler's search, sub_8225F8A8 at 8225F8E8, has two keys on most tracks and branches the predictor gets
+# right: left as it is.)
+# Console, the parked grid, in-run A/B 455: the threads beside main, render and stage -1.49 ms a frame. `select` (A/B 456): nothing.
+8225FA64 52 4 4

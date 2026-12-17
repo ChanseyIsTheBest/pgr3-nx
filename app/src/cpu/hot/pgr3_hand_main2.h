@@ -148,6 +148,30 @@ inline bool Native(PPCContext& __restrict ctx, uint8_t* base, S& s) {
       }
       ctx.r10.u64 = r11.u32 & 0xFF;
     }
+    // pgr3-nx (2026-12-15, in-run A/B 458): the next visited entry's record asked for now. On the console 0.27 ms a frame
+    // of this pass does not follow the processor's clock (the two-clock profile, docs/pgr3-notes.md), on two loads: a
+    // visited record's byte at +4 right below, and its word at +48 / +96 further down: a record nothing has read this
+    // frame. Which record comes next is in the bitmap, a whole entry's work early: its next set bit, looked for over 16
+    // bytes of it at most (bytes this pass reads itself before it ends), and the three lines the 104 bytes can lie on.
+    // Prefetches only. (The generated code's rules here, prefetch_ahead.txt's 82251134 ahead 192 / 256 and 822511F0
+    // ahead 104, never ran on the console: this native runs in the copy's place.)
+    if (!(::banjo::renut_gpu::g_pgr3_ks_mode & 8)) [[likely]] {
+      const uint32_t bitmap = LdW(base, r31.u32 + 232u);
+      const int32_t entries = int32_t(LdW(base, r31.u32 + 36u));
+      uint32_t j = r26.u32 + 1u;
+      for (int bytes = 0; bytes < 16 && int32_t(j) < entries; ++bytes) {
+        const uint32_t bits = LdB(base, bitmap + (j >> 3)) >> (j & 7u);
+        if (bits) {
+          j += uint32_t(__builtin_ctz(bits));
+          if (int32_t(j) < entries) {
+            const uint8_t* const next = ::banjo::hot::Raw(base, r27.u32 + 104u * (j - r26.u32));
+            __builtin_prefetch(next), __builtin_prefetch(next + 64), __builtin_prefetch(next + 103);
+          }
+          break;
+        }
+        j = (j | 7u) + 1u;
+      }
+    }
     // loc_82251128 with r10 != 0.
     ctx.r9.u64 = LdB(base, r27.u32 + 4u);
     if (ctx.r9.u32 == 0) goto loc_822511F0;

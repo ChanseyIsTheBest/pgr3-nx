@@ -1,0 +1,4 @@
+# pgr3-nx: the pointer guesses of tools/value_guess.py.   <address> last|slow
+# No rules. The first test set (2026-12-15: 103 `last` and 184 `slow` rules from an eight-car Tokyo night race recorded on the PC) gained
+# nothing on the console: in-run A/B 453, the main thread -0.02 ms a frame with the guesses on, inside the noise (docs/pgr3-notes.md,
+# "Pointer guesses"). A rule is worth a line here only with a console A/B behind it.

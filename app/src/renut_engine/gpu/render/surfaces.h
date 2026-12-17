@@ -23,7 +23,6 @@
 
 #include "renut_engine/gpu/render/render_scale.h"
 #include "renut_engine/gpu/d3d/d3d.h"  // blur-nx (2026-11-10, port 76; its key 215): d3d::SurfaceDesc in StackHeaderSet
-#include "renut_engine/gpu/render/hot_epochs.h"  // pgr3-nx (#179): the epochs below
 
 namespace renut::gpu {
 
@@ -103,6 +102,13 @@ struct HostSurface {
   // blur-nx (2026-11-10, port 76; its key 216: blur_renut_sample_grid_resolve): g_surface_write_seq at the last draw into
   // it (not its clears).
   uint64_t blur_draw_seq = 0;
+  // pgr4-nx (2026-12-08, the 16.5 ms goal; renut_rr_covered_skip, A/B 509): beside 'writes', for the tracked resolves
+  // (rr below): the draws whose rect was noted (each entry's count of them is this less its notes_base), the entries
+  // with a destination (bit i: rr[i].dest_va != 0), and of those the ones whose union is not yet the whole target
+  // (a draw's rect, cut to the target, changes nothing in a whole one). Set where rr is written, and every entry made
+  // open again where the target's size or scale is set (render/surfaces.cpp).
+  uint64_t rr_notes = 0;
+  uint8_t rr_live = 0, rr_open = 0;
   // Port 179 (from fnxf_xiii, 2026-10-31; banjo_renut_edram_carry, off): the frame a colour target was first drawn in and
   // the frame it was last cleared in, and the order of those writes (render/draw.cpp CarryEdramBeforeDrawLocked).
   uint64_t carry_drawn_frame = UINT64_MAX, carry_cleared_frame = UINT64_MAX;
@@ -132,7 +138,9 @@ struct HostSurface {
     uint32_t dest_va = 0;
     uint64_t sig = 0;
     int32_t x1 = 0, y1 = 0, x2 = 0, y2 = 0, dest_x = 0, dest_y = 0;
-    uint64_t generation = 0, writes = 0, tracked = 0;
+    // notes_base: the target's rr_notes when it was made (the writes since whose rect is known: rr_notes - notes_base;
+    // a count of its own, 'tracked', before A/B 509).
+    uint64_t generation = 0, writes = 0, notes_base = 0;
     int32_t left = 0, top = 0, right = 0, bottom = 0;  // empty while right <= left
   } rr[4];
   uint32_t rr_next = 0;
@@ -160,6 +168,9 @@ struct HostSurface {
   // were lost (the target written before they were drawn out). Once one is, its later resolves are drawn, not left.
   uint32_t handover_lost = 0;
   bool stencil_used = false;
+  // Port 550 (fnxf_xiii-2, renut_edram_stencil): when this depth target's stencil was last written (draw.cpp's order of
+  // EDRAM writes), for the generation it was written in (another generation: never written).
+  uint64_t es_stencil_generation = 0, es_stencil_order = 0;
   // banjo-nx (2026-10-28, banjo_renut_clear_repeat; from sa2-nx's sa2_renut_clear_repeat, credit sa2-nx; render/draw.cpp
   // ClearTargets): the last whole clear's values and the image (generation) and writes it left; a whole clear of the same
   // values while these still hold writes nothing new.
@@ -237,7 +248,7 @@ HostSurface *GrowDepthToColourLocked(u32 surface_va, HostSurface *depth, uint32_
 // sasrt-nx (2026-10-20, the EDRAM depth restore): the order of surface writes (HostSurface::write_seq), and the single-sample
 // 32-bit colour target over the EDRAM base and pitch of depth target 'depth' written after both its own last write and the
 // write it was last restored from, or nullptr.
-// (g_surface_write_seq: render/hot_epochs.h, pgr3-nx #179)
+extern uint64_t g_surface_write_seq;
 // blur-nx (2026-11-11, port 76; its key 220: blur_renut_edram_inherit): the write_seq of the latest write to any colour
 // target (draws, clears, view syncs and inheritances; not depth): a target whose own write_seq and blur_inherit_checked
 // are both at least this has no other view's write over its EDRAM to take.
@@ -274,7 +285,9 @@ bool CapturedSurfaceDescLocked(u32 surface_va, d3d::SurfaceDesc &out);
 // ssasr-nx (2026-11-28): the latched mode (1: off, blur_renut_stack_surface_headers false; 2: the stack's; 3: every
 // surface's), for a caller that skips the call when it is off.
 int StackHeaderModeNow();
-void SetReplayStackHeaders(const StackHeaderSet *set);
+// pgr4-nx (2026-12-09, the inlining pass): inline (a 12-byte call, 0.20 % of PGR4's line-bench render thread in e95).
+extern const StackHeaderSet *g_replay_stack_headers;
+inline void SetReplayStackHeaders(const StackHeaderSet *set) { g_replay_stack_headers = set; }
 // blur-nx (2026-11-10, port 76; its key 216: blur_renut_sample_grid_resolve): for a 4x or 2x colour surface, the
 // single-sampled target over the same EDRAM base with the same host format and scale whose pixels are its samples (4x:
 // twice the pitch; 2x: the same pitch, twice the rows), or nullptr.
@@ -284,10 +297,10 @@ HostSurface *SampleGridAliasLocked(const HostSurface *surface);
 bool OverlapWrittenSinceLocked(const HostSurface *surface, uint64_t seq);
 // banjo-nx (2026-10-20, from sa2-nx, banjo_renut_chain_reuse): banjo-nx's surface epoch (bumped by every target built, retired,
 // unused or rebound, the resolution scale latched and the tiling extent set).
-// (g_surface_epoch: render/hot_epochs.h, pgr3-nx #179)
+extern uint64_t g_surface_epoch;
 [[gnu::always_inline]] inline uint64_t SurfaceEpochLocked() { return g_surface_epoch; }
 // banjo-nx (2026-10-20, from sa2-nx): banjo-nx's framebuffer epoch (bumped when a framebuffer is retired).
-// (g_framebuffer_epoch: render/hot_epochs.h, pgr3-nx #179)
+extern uint64_t g_framebuffer_epoch;
 [[gnu::always_inline]] inline uint64_t FramebufferEpochLocked() { return g_framebuffer_epoch; }
 
 // Only if one exists already.
@@ -328,11 +341,21 @@ void ReleaseHostSurfaceLocked(u32 surface_va);
 // Bindless slot of the surface's target (the depth plane for depth targets,
 // multisampled when the target is), or kInvalidDescriptor.
 uint32_t SurfaceSampleSlotLocked(HostSurface *surface);
+// pgr3-nx (2026-12-14, pgr3_post_handover): the colour target whose image lacks a part of its content until something needs it
+// (render/draw.cpp, g_pgr3_pending), or null; and the call before its image is sampled.
+extern HostSurface *g_pgr3_pending_surface;
+void Pgr3PendingBeforeReadLocked();
 // banjo-nx (2026-10-18): its stencil view's slot (uint), or kInvalidDescriptor.
 uint32_t SurfaceStencilSlotLocked(HostSurface *surface);
 
 // Moves 'surface' into 'layout' with a barrier on the open command list.
-void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout layout);
+// pgr4-nx (2026-12-09, the inlining pass): the already-there test inline (most calls, from the draws' texture memo
+// hits, return at it), the transition out of line.
+void TransitionSurfaceSlowLocked(HostSurface *surface, plume::RenderTextureLayout layout);
+[[gnu::always_inline]] inline void TransitionSurfaceLocked(HostSurface *surface, plume::RenderTextureLayout layout) {
+  if (surface && surface->texture && surface->layout != layout)
+    TransitionSurfaceSlowLocked(surface, layout);
+}
 
 // For the memory report: host render targets and the video memory they take
 // (estimated from format, size and samples).

@@ -1,0 +1,9 @@
+# pgr3-nx (2026-12-15): prefetch rules on trial (tools/prefetch_try.py): each is in prefetch_ahead.txt too, and here it gets a
+# switch (in-run A/B: group 1 target 460, group 2 target 461). A line `group 1` or `group 2`, then that group's rules.
+#
+# None now. The trial of 2026-12-15 (the rule search's new rules in the Main XThread's functions that are not hand natives; the
+# parked grid, CPU 2397 / memory 1600 MHz, 22 or 23 windows each way) took both groups out again:
+#   group 1, six stride rules (822339D0 ahead 80, 82249F34 ahead 64, 82249F98 array 24 76f 16f, 8220D220 ahead 256f,
+#     82257640 ahead 192, 82250E64 ahead 512): the main thread -0.01 ms a frame (middle half -0.04 to +0.04): nothing.
+#   group 2, four learned-order rules (8222E4E8 log 2 7 12, 82246E48 logat 1 10 0, 82216B8C log 1 8 8 52, 822017A4 logat 1 8 0):
+#     the main thread +0.10 ms (+0.07 to +0.14): a loss, as the trail's were.

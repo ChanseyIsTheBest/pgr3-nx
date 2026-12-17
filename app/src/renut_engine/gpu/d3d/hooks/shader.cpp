@@ -652,7 +652,7 @@ bool BindingsLockFree() {
 // Under g_bindings_mutex.
 void NoteLastBindingFast(u32 shader_va, u32 id) {
   if (g_last_binding_fast_full.load(std::memory_order_relaxed)) {
-    g_last_binding_gen.fetch_add(1, std::memory_order_release);  // ssasr-nx (batch 5 H9): the map changed
+    g_last_binding_gen.fetch_add(1, std::memory_order_release), NoteDrawBindingsChanged();  // ssasr-nx (batch 5 H9): the map changed
     return;
   }
   const uint64_t entry = (uint64_t(shader_va) << 32) | id;
@@ -661,13 +661,13 @@ void NoteLastBindingFast(u32 shader_va, u32 id) {
     if (e == 0 || u32(e >> 32) == shader_va) {
       if (e != entry) {
         g_last_binding_fast[slot].store(entry, std::memory_order_release);
-        g_last_binding_gen.fetch_add(1, std::memory_order_release);  // ssasr-nx (batch 5 H9)
+        g_last_binding_gen.fetch_add(1, std::memory_order_release), NoteDrawBindingsChanged();  // ssasr-nx (batch 5 H9)
       }
       return;
     }
   }
   g_last_binding_fast_full.store(true, std::memory_order_release);
-  g_last_binding_gen.fetch_add(1, std::memory_order_release);  // ssasr-nx (batch 5 H9)
+  g_last_binding_gen.fetch_add(1, std::memory_order_release), NoteDrawBindingsChanged();  // ssasr-nx (batch 5 H9)
 }
 
 u32 InternBinding(u32 shader_va, const VertexDeclarationRecord &declaration, const u32 (&strides)[d3d::kMaxStreams]) {
@@ -1093,7 +1093,7 @@ void D3DVertexShader_Bind_hook(u32 shader_va, u32 declaration_va, mapped_u32 str
 // D3DDECL_END built here (Stream 0xFF, Type D3DDECLTYPE_UNUSED). Not bound here (Katamari does not call it); a port whose
 // game does binds it at its address:
 //   BANJO_RENUT_HOOK(sub_<its address>, D3DVertexDeclaration_GetDeclaration_hook);
-[[maybe_unused]] void D3DVertexDeclaration_GetDeclaration_hook(u32 declaration_va, u32 elements_va, u32 count_va) {
+void D3DVertexDeclaration_GetDeclaration_hook(u32 declaration_va, u32 elements_va, u32 count_va) {
   auto *count_word = GuestPtr<be_u32>(count_va);
   const auto *declaration = FindRecord<VertexDeclarationRecord>(declaration_va, RecordKind::VertexDeclaration);
   if (!count_word || !declaration)
@@ -1124,6 +1124,13 @@ BANJO_RENUT_HOOK(sub_823CA810, D3DDevice_CreatePixelShader_hook);  // D3DDevice_
 BANJO_RENUT_HOOK(sub_82033A78, D3DDevice_CreatePixelShader_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CA810
 BANJO_RENUT_HOOK(sub_823CA5E0, D3DDevice_CreateVertexDeclaration_hook);  // D3DDevice_CreateVertexDeclaration  // rr6-nx: Zuma pair of sub_82124AB8; 2 sites; Katamari 824D4C50  // pgr3-nx: RR6 sub_8224ECA0 (struct)
 BANJO_RENUT_HOOK(sub_820338C8, D3DDevice_CreateVertexDeclaration_hook);  // pgr3-nx gw: gw.xex's twin of sub_823CA5E0
+// pgr3-nx (2026-12-14, the garbled tail lights and number plate of the Audi RS4 and other cars: its GitHub issue 1): the
+// game sorts a car's parts by whether their vertices hold a tangent frame, and asks for that with GetDeclaration and
+// D3DXGetDeclVertexSize (sub_82206700: 28 bytes or not). Unhooked, XDK 2099's function read its own object's fields (the
+// count at +8, the elements at +36) from Renut's record, and the size came from whatever lay in the caller's buffer: the
+// RS4's 20-byte parts went with the 28-byte ones and were drawn with their declaration, the texture coordinates read from
+// the next vertex. gw.xex does not link it.
+BANJO_RENUT_HOOK(sub_823CA6E0, D3DVertexDeclaration_GetDeclaration_hook);  // D3DVertexDeclaration_GetDeclaration
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_8263FBD0, D3DVertexShader_Bind_hook);  // D3DVertexShader_Bind  // rr6-nx: not hooked in this XDK; Katamari 8263FBD0
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_824D4838, XGRegisterVertexShader_hook);  // XGRegisterVertexShader  // rr6-nx: not hooked in this XDK; Katamari 824D4838
 BANJO_RENUT_UNHOOKED_HOOK(unlinked_826375A0, XGRegisterPixelShader_hook);  // XGRegisterPixelShader  // rr6-nx: not hooked in this XDK; Katamari 826375A0

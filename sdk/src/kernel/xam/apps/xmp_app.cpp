@@ -32,15 +32,26 @@
 // then plays its title playlists (the front end's MP3, the radio's WMA), which the console plays audibly: a linear
 // 0 there would mute music the game means to be heard. The player's gain is this value when it is 0 or more, the
 // title's otherwise. A per-game choice (a base handoff: -1 there).
-REXCVAR_DEFINE_DOUBLE(xmp_volume_override, 1.0, "Audio",
+REXCVAR_DEFINE_DOUBLE(xmp_volume_override, -1.0, "Audio",
                       "pgr3-nx: the title playlist player's gain whatever XMPSetVolume says (PGR3 sets 0.0 and means its "
-                      "music heard). Below 0: the title's own volume");
+                      "music heard: 1.0 there). Below 0 (the default): the title's own volume");
 REXCVAR_DEFINE_BOOL(xmp_title_over_system, true, "Audio",
                     "pgr3-nx: a title playlist plays even while the title set the system as the playback client (no "
                     "music of the player's own exists here). false: such a play is answered and not played, as before");
 REXCVAR_DEFINE_BOOL(xmp_title_playback, true, "Audio",
                     "hexic2-nx (2026-11-04): the songs of a title playlist (XMPPlayTitlePlaylist) played by a host WMA decoder "
                     "(audio/wma_player.cpp): both Hexic games' music. Off: the playlist's state advances with no sound, as before");
+// Port 492 (pgr3-nx's NAME.opus stand-ins, hardened 2026-12-02).
+REXCVAR_DEFINE_BOOL(xmp_opus_standins, true, "Audio",
+                    "pgr3-nx: a title playlist song's Ogg Opus stand-in NAME.opus beside it is played in its place. "
+                    "false: the song's own file only, as before");
+
+// Port 489 (hardened 2026-12-02): the title playlist player's gain in one place: xmp_volume_override when 0 or more,
+// capped at 4 (+12 dB); below 0 or not a number, the title's own volume.
+static float TitlePlaylistGain(float title_volume) {
+  const double v = REXCVAR_GET(xmp_volume_override);
+  return v >= 0.0 ? float(v < 4.0 ? v : 4.0) : title_volume;
+}
 
 // renut-ultimate (2026-11-16, port 143; tw2de_nx's, from nx-mod/rexglue-sdk-nx; ON at the user's word: "port the speed ups as on by default").
 REXCVAR_DEFINE_BOOL(xmp_poll_throttle, true, "Kernel",
@@ -295,7 +306,8 @@ void XmpApp::PlayActiveSong() {
   // pgr3-nx (2026-12-01, the user: "WMA -> Opus ... please do this"): an Ogg Opus stand-in NAME.opus beside the song
   // (tools/pgr3_music_opus.py: NAME.wma.opus, NAME.mp3.opus) is played in its place (the player knows it by "OggS");
   // the game only hands XMP the names its playlists list, so a game folder with the stand-ins can leave the songs out.
-  rex::filesystem::Entry* entry = kernel_state_->file_system()->ResolvePath(path + ".opus");
+  rex::filesystem::Entry* entry =
+      REXCVAR_GET(xmp_opus_standins) ? kernel_state_->file_system()->ResolvePath(path + ".opus") : nullptr;  // port 492
   if (!entry) {
     entry = kernel_state_->file_system()->ResolvePath(path);
   }
@@ -307,7 +319,7 @@ void XmpApp::PlayActiveSong() {
   REXKRNL_INFO("[xmp] playing {} (song {} of {}, volume {:g}, playback mode {}, repeat mode {})", path, active_song_index_ + 1,
                active_playlist_->songs.size(), volume_, uint32_t(playback_mode_), uint32_t(repeat_mode_));
   std::shared_ptr<rex::filesystem::File> file(opened, [](rex::filesystem::File* f) { f->Destroy(); });
-  player->SetVolume(REXCVAR_GET(xmp_volume_override) >= 0.0 ? float(REXCVAR_GET(xmp_volume_override)) : volume_);
+  player->SetVolume(TitlePlaylistGain(volume_));  // port 489
   player->SetPaused(state_ == State::kPaused);
   player->Play(
       [file](uint8_t* out, size_t size, uint64_t offset) -> size_t {
@@ -441,7 +453,7 @@ X_HRESULT XmpApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
       REXKRNL_DEBUG("XMPSetVolume({:g})", float(args->value));
       volume_ = args->value;
       if (auto* player = Player()) {
-        player->SetVolume(REXCVAR_GET(xmp_volume_override) >= 0.0 ? float(REXCVAR_GET(xmp_volume_override)) : volume_);
+        player->SetVolume(TitlePlaylistGain(volume_));  // port 489
       }
       return X_E_SUCCESS;
     }

@@ -97,6 +97,9 @@ REXCVAR_DEFINE_STRING(renut_pipeline_list, "pipeline_list.bin", "Nuts&Bolts/Grap
 
 namespace renut::gpu {
 
+// pgr4-nx (2026-12-09): see PrebuildEpochLocked (pipeline.h). On a line of its own: the render thread reads it at every
+// fast draw, and the prebuild workers write it; in e113 it shared a line with the pipeline map (g_pipelines).
+alignas(64) std::atomic<uint64_t> g_prebuild_epoch{0};
 namespace {
 
 struct CachedPipeline {
@@ -143,8 +146,8 @@ inline uint64_t PipelineMemoHash(const PipelineKey &key) {
 }
 
 inline uint32_t PipelineMemoSet(uint64_t h) { return uint32_t((h ^ (h >> 31) ^ (h >> 47)) & (kPipelineMemoSets - 1)); }
-// banjo-nx (2026-10-18): bumped each time a prebuild job is done (any thread).
-std::atomic<uint64_t> g_prebuild_epoch{0};
+// banjo-nx (2026-10-18): bumped each time a prebuild job is done (any thread). pgr4-nx (2026-12-09): renut::gpu's
+// g_prebuild_epoch (pipeline.h), out of this namespace, so PrebuildEpochLocked inlines.
 // banjo-nx (2026-10-18), render thread: specialised keys a worker is building, with the generic pipeline their draws
 // take and the g_prebuild_epoch they were last asked at. Until a job is done, a draw of such a key takes the generic
 // pipeline here instead of locking the prebuild queue and searching it again (package 33's first run: hundreds of
@@ -329,6 +332,91 @@ inline bool VertexShaderWritesNoClip(const PipelineKey &key) {
 }
 
 // Any thread: reads only what device creation set up.
+#if defined(PLUME_DEKO3D)
+// pgr3-nx (2026-12-15): a vertex's elements read as raw 16-byte attributes where that is fewer fetches. Maxwell fetches two
+// vertex attributes a clock whatever their size (measured on the Switch: 1 or 2 1.28 clocks a vertex, 4 2.34, 8 4.54), and
+// PGR3's world has 7 or 8 elements in 28 bytes. The vertex shader takes each element out of the words itself
+// (tools/deko3d_glsl_opt.py pass rawvin, constants 1430 + location), with the same bits as the GPU's own fetch.
+REXCVAR_DEFINE_BOOL(pgr3_gpu_raw_vertex_inputs, true, "PGR3/GPU",
+                    "Vertices are fetched as raw 16-byte attributes, and the vertex shader unpacks their elements, where that "
+                    "makes fewer attributes (the GPU fetches two a clock, whatever their size). Same bits")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+uint32_t RawVertexFormat(plume::RenderFormat format, uint32_t &words) {  // the shader's number (dk_vin), 0: none
+  using F = plume::RenderFormat;
+  words = 1;
+  switch (format) {
+  case F::R32_FLOAT: return 1;
+  case F::R32G32_FLOAT: words = 2; return 2;
+  case F::R32G32B32_FLOAT: words = 3; return 3;
+  case F::R32G32B32A32_FLOAT: words = 4; return 4;
+  case F::R16G16_FLOAT: return 5;
+  case F::R16G16_UNORM: return 6;
+  case F::R16G16_SNORM: return 7;
+  case F::R16G16_SSCALED: return 8;
+  case F::R16G16_USCALED: return 9;
+  case F::R16G16B16A16_FLOAT: words = 2; return 10;
+  case F::R16G16B16A16_UNORM: words = 2; return 11;
+  case F::R16G16B16A16_SNORM: words = 2; return 12;
+  case F::R16G16B16A16_SSCALED: words = 2; return 13;
+  case F::R16G16B16A16_USCALED: words = 2; return 14;
+  case F::R8G8B8A8_UNORM: return 15;
+  case F::R8G8B8A8_SNORM: return 16;
+  case F::R8G8B8A8_SSCALED: return 17;
+  case F::R8G8B8A8_USCALED: return 18;
+  case F::B8G8R8A8_UNORM: return 19;
+  case F::R10G10B10A2_UNORM_VERTEX: return 20;
+  case F::R10G10B10A2_SNORM_VERTEX: return 21;
+  default: return 0;
+  }
+}
+// The constants of the raw inputs: 1430 + location for each element the shader reads, 1470 + n for each raw attribute
+// (plume_deko3d.cpp makes them after the shader's own). None where they would not be fewer.
+void AddRawVertexInputs(const PipelineKey &key, const PipelineInputs &inputs, const HostVertexLayout &layout,
+                        plume::RenderSpecConstant *spec, uint32_t &spec_count) {
+  static const bool on = REXCVAR_GET(pgr3_gpu_raw_vertex_inputs);
+  const std::vector<uint32_t> *vin = on && !(key.sasrt_words[35] & 0x2000u) ? plume::Deko3DShaderRawInputs(inputs.vertex_shader)
+                                                                            : nullptr;
+  if (!vin)
+    return;
+  struct Element {
+    uint32_t location, format, slot, word;
+  };
+  Element elements[32];
+  uint32_t count = 0, parts[kMaxVertexStreams] = {};  // a bit for each 16 bytes of a stream's vertex that is read
+  for (const plume::RenderInputElement &e : layout.input_elements) {
+    if (e.slotIndex >= kMaxVertexStreams || e.location >= 32 || count >= 32 ||
+        std::find(vin->begin(), vin->end(), uint32_t(e.location)) == vin->end())
+      continue;
+    uint32_t words = 0;
+    const uint32_t format = RawVertexFormat(e.format, words), word = e.alignedByteOffset / 4;
+    if (!format || (e.alignedByteOffset & 3u) || (word + words) * 4 > layout.streams[e.slotIndex].host_stride || word + words > 32)
+      return;
+    for (uint32_t w = word; w < word + words; ++w)
+      parts[e.slotIndex] |= 1u << (w / 4);
+    elements[count++] = {uint32_t(e.location), format, uint32_t(e.slotIndex), word};
+  }
+  uint32_t raw = 0, first[kMaxVertexStreams] = {};
+  for (uint32_t s = 0; s < kMaxVertexStreams; ++s) {
+    first[s] = raw;
+    raw += uint32_t(std::popcount(parts[s]));
+  }
+  if (raw >= count || raw > 8 || vin->size() + raw > 32)
+    return;
+  for (uint32_t i = 0; i < count; ++i) {
+    const Element &e = elements[i];
+    const uint32_t attribute = first[e.slot] + uint32_t(std::popcount(parts[e.slot] & ((1u << (e.word / 4)) - 1u)));
+    spec[spec_count++] = plume::RenderSpecConstant(1430 + e.location, 0x80000000u | e.format | (attribute * 4 + (e.word & 3u)) << 8);
+  }
+  for (uint32_t s = 0, n = 0; s < kMaxVertexStreams; ++s) {
+    for (uint32_t m = parts[s]; m; m &= m - 1, ++n) {
+      const uint32_t part = uint32_t(std::countr_zero(m));
+      const uint32_t words = std::min(4u, layout.streams[s].host_stride / 4 - part * 4);
+      spec[spec_count++] = plume::RenderSpecConstant(1470 + n, 0x80000000u | words << 16 | s << 8 | part);
+    }
+  }
+}
+#endif
+
 std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const PipelineInputs &inputs) {
   // banjo-nx (a test, banjo_renut_diag_build_delay_ms): console-slow compiles on the PC.
   if (const int delay = banjo::renut_gpu::DiagBuildDelayMs())
@@ -628,11 +716,28 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // shaders without a discard do not have it and get no define). 2026-10-20: a stencil test that writes nothing (write
   // mask 0, or every op of both faces KEEP: bits 11-19 front, 23-31 back with bit 7) counts as no stencil writes; the
   // early tests only skip the shader for pixels the tests would have dropped after it (no occlusion queries here).
-  if (key.pixel_shader && banjo::renut_gpu::EarlyZOn() && !(dc & 4u)) {
+  // Port 751 (Project G.E.C.K., its fo3_early_opaque; renut_early_depth_shaders): also where the draw writes depth, for
+  // a listed pixel shader that cannot discard in this draw (render/draw.cpp EarlyDepthBit: sasrt_words[34] bit 5), with
+  // none of the discards the shaders are given here: the alpha test off (alpha_func 8 is ALWAYS + 1; 0, not known, does
+  // not count), no blend skip, no alpha to coverage, no vertex kill on the pixel stage.
+  bool early_listed = (key.sasrt_words[34] & 0x20u) && key.alpha_func == 8 && !key.blend_skip && !key.alpha_to_coverage;
+#if defined(PLUME_DEKO3D)
+  if (early_listed && banjo::renut_gpu::VsKillAndOn() && !key.rectangle_list && !key.point_sprite &&
+      plume::Deko3DShaderWritesVertexKill(inputs.vertex_shader))
+    early_listed = false;
+#endif
+  if (key.pixel_shader && banjo::renut_gpu::EarlyZOn() && (!(dc & 4u) || early_listed)) {
     const bool stencil_ops = ((dc >> 11) & 0x1FF) != 0 || ((dc & 0x80) && ((dc >> 23) & 0x1FF) != 0);
     const bool stencil_writes = (dc & 1u) && ((key.stencil_ref_mask >> 16) & 0xFF) != 0 && stencil_ops;
-    if (!stencil_writes)
+    if (!stencil_writes) {
       spec[spec_count++] = plume::RenderSpecConstant(909, 1);
+      if (dc & 4u) {
+        static std::atomic<uint32_t> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+          RGPU_INFO("[renut] depth tested before PS {:016X}, which writes depth (renut_early_depth_shaders; depth "
+                    "control {:08X})", static_cast<const ShaderCacheEntry *>(key.pixel_shader)->hash, dc);
+      }
+    }
   }
   // banjo-nx (2026-10-19, GPU, A/B): the listed pixel shaders compiled with 32 GPRs at most (constant 910).
   // (key.reserved bit 1: the off half of the in-run A/B, banjo_renut_ab_target 16.)
@@ -683,6 +788,9 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   if (banjo::renut_gpu::VsKillAndOn() && key.pixel_shader && !key.rectangle_list && !key.point_sprite &&
       plume::Deko3DShaderWritesVertexKill(inputs.vertex_shader))
     spec[spec_count++] = plume::RenderSpecConstant(914, 1);
+#endif
+#if defined(PLUME_DEKO3D)
+  AddRawVertexInputs(key, inputs, layout, spec, spec_count);  // pgr3-nx (2026-12-15)
 #endif
   desc.specConstants = spec_count ? spec : nullptr;
   desc.specConstantsCount = spec_count;
@@ -1658,7 +1766,6 @@ uint64_t PipelineLookupsLocked() { return g_pipeline_lookups; }
 // banjo-nx (2026-10-27, render thread night): relaxed, not acquire: read at every fast draw (an LDAR each), and a late
 // view of a new epoch only keeps a draw on the pipeline it had (the generic one) a little longer; GetPipelineLocked's own
 // lock orders the cache it reads once the epoch is seen.
-uint64_t PrebuildEpochLocked() { return g_prebuild_epoch.load(std::memory_order_relaxed); }
 
 // banjo-nx (2026-10-28, per-draw night): see render/pipeline.h.
 bool g_last_lookup_provisional = false;

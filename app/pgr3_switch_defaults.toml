@@ -282,4 +282,17 @@ banjo_deko3d_provisional_count = true
 banjo_renut_diag_terrain = false
 renut_shadow_resolution = "1x"
 renut_ambient_occlusion = "Half"
-banjo_xma_frame_cache = false
+# pgr3-nx (2026-12-14): the decoded sounds kept, 128 MB at most. PGR3's cars loop short engine sounds, and since the base's port 463
+# every loop goes on (1.0.0 read the loop count wrong, and they stopped after one pass): eight cars asked the XMA decoder for
+# 0.9 of a core on the console, and the render thread went from 37 to 55 ms. Out of the cache: 99.6 % of the frames, 56 MB.
+banjo_xma_frame_cache = true
+banjo_xma_frame_cache_mb = 128
+# pgr3-nx (2026-12-14): PGR3 sets its music's volume to 0.0 (XMPSetVolume) and means it heard: full volume whatever it
+# says. The base's default since its port 489 is the title's own volume, which would mute the menus and the races.
+xmp_volume_override = 1.0
+# pgr3-nx (2026-12-14, docs/render-thread-turn-offs.md's rule): two features whose work runs at every draw and which PGR3 never
+# uses: 0 in every 10 s window of seven console runs and eight emulator ones (menus, garage, loads, races). Both exact.
+renut_edram_stencil = false
+sasrt_gpu_skip_cull_both = false
+# The queued draws' records: eight cars draw 3,000 to 4,600 times a frame (renut_capture_pool_count keeps up to 8,192 of them).
+ssasr_capture_pool_mb = 96

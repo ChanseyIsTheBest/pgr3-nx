@@ -4,10 +4,6 @@
 #include "renut_engine/gpu/banjo_renut_record.h"  // banjo-nx (2026-11-21): the deko3d command stage
 #include "renut_engine/gpu/backend/gpu_profile.h"
 
-namespace renut::gpu {
-void RefreshFastDiag();  // pgr3-nx (2026-12-02, #143): render/draw.cpp, after each write of the recording flag
-}  // namespace renut::gpu
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -418,8 +414,11 @@ void Report(double interval) {
                            z[5] / g_frames, z[6] / g_frames, z[7] / g_frames);
     }
   }
-  RGPU_INFO("GPU profile: {:.3f} ms per frame over {} frames{}", double(total) / per_frame,
-            g_frames, lines);
+  // pgr4-nx (2026-12-11, renut_diag_bench_cycle): the phase this report measured, then the next one's settings.
+  const std::string phase = banjo::renut_gpu::BenchCyclePhase();
+  RGPU_INFO("GPU profile: {:.3f} ms per frame over {} frames{}{}", double(total) / per_frame,
+            g_frames, phase.empty() ? std::string() : " [cycle " + phase + "]", lines);
+  banjo::renut_gpu::BenchCycleOnReport();
   // ssasr-nx (2026-12-01): the profile by A/B half, whole run so far: the kinds whose ms a frame differ most.
   if (g_half_frames[0] && g_half_frames[1]) {
     const size_t n = std::max(g_half_totals[0].size(), g_half_totals[1].size());
@@ -596,7 +595,6 @@ void BeginList(VideoState &s) {
         g_diag_status = "Recording frame...";
       }
       g_frame_diag_recording.store(true, std::memory_order_release);
-      ::renut::gpu::RefreshFastDiag();  // pgr3-nx (#143)
     }
 
     slot.active = (slot.regular_profile || slot.diag_capture) && s.device->getCapabilities().queryPools;
@@ -636,7 +634,6 @@ void EndList(VideoState &s, bool last_in_frame) {
   }
   if (last_in_frame && slot.diag_capture) {
     g_frame_diag_recording.store(false, std::memory_order_release);
-    ::renut::gpu::RefreshFastDiag();  // pgr3-nx (#143)
 #if defined(PLUME_DEKO3D)
     if (IsDeko3D()) {
       g_diag_dk_end = SnapshotDekoStats();

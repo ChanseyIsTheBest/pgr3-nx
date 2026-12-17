@@ -151,9 +151,6 @@ struct VideoState {
   uint32_t kick_lists_used[kFramesInFlight] = {};
   plume::RenderCommandList *pending_list = nullptr;
   uint64_t pending_ticket = 0;
-  // pgr3-nx (2026-12-02, pgr3_kick_in_stream / A/B 411): pending_list was ended in the command stage's stream (its end
-  // is played there, in order): submitted through the stream too, or after a drain.
-  bool pending_staged = false;
   uint32_t list_draws = 0;
   // Port 164 (banjo_deko3d_progressive_submit): the frame's draws so far and the previous frame's (the piece size).
   uint32_t frame_draws = 0, last_frame_draws = 0;
@@ -184,7 +181,10 @@ struct VideoState {
   // has for it: width, height, depth or layers; deko3d only, zeros elsewhere), and a count of the changes to it
   // (TextureSlotDimsLocked, render/draw.cpp's stacked layer counts and texel step sizes).
   std::vector<std::array<uint32_t, 3>> texture_slot_dims;
-  uint64_t texture_slot_dims_epoch = 0;
+  // (texture_slot_dims_epoch: g_texture_slot_dims_epoch since 2026-12-09)
+  // pgr4-nx (2026-12-08, A/B 503): per slot, whether its width and height are known and at most 16384 (the texel step
+  // words' test at scale code 0), kept with the sizes (TextureSlotDimsOk: one byte read instead of a call a word).
+  std::vector<uint8_t> texture_slot_dims_ok;
   std::vector<bool> sampler_slot_used;
   std::unique_ptr<plume::RenderTexture> null_texture;
   std::unique_ptr<plume::RenderTextureView> null_texture_view;
@@ -222,7 +222,11 @@ struct VideoState {
   // Depth resolves (draw.cpp): [0] single-sampled source, [1] multisampled.
   std::unique_ptr<plume::RenderShader> depth_resolve_ps[2];
   std::unique_ptr<plume::RenderShader> resolve_copy_ps;  // banjo-nx (2026-10-18): DrawResolveCopy
+  std::unique_ptr<plume::RenderShader> stencil_from_colour_ps;  // port 550: EdramStencilFromColourLocked
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_copy_pipelines;  // by format
+  // Port 752 (renut_ms_resolve_draw; made only with it): [0] 2x, [1] 4x; the pipelines by format * 2 + (1 for 2x).
+  std::unique_ptr<plume::RenderShader> resolve_ms_ps[2];
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_ms_pipelines;
   // halo3-nx (2026-11-03): SyncColorViewLocked's, by the target's format.
   std::unique_ptr<plume::RenderShader> view_fp10_encode_ps;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> view_fp10_encode_pipelines;
@@ -394,14 +398,18 @@ inline VideoState &State() {
   return s ? *s : StateSlow();
 }
 
+// pgr4-nx (2026-12-09): the slots' dims epoch (Video::TextureSlotDimsEpochLocked): moved by any slot's size change;
+// never reset (a new VideoState keeps counting), so a kept answer never meets an old number again.
+extern uint64_t g_texture_slot_dims_epoch;
 // pgr3-nx (2026-12-02, the per-draw batch's #119, pgr3_fills_off_thread): 'work' (guest reads that write upload memory:
 // the kick's vertex conversions) run on the ring cleaner's thread, ahead of the upload ranges handed to it after this
 // call (those are cleaned only once it is done). Returns its number for render_thread::NoteDeferredReads; 0 (nothing
 // queued: the caller runs it) without the ring cleaner.
 uint64_t QueueBackgroundReads(std::function<void()> &&work);
-// pgr3-nx (2026-12-03): render/backend queued.cpp: the render thread's returned capture batches sized and filed into the
-// capture pool; called by the ring cleaner's thread after each of its jobs.
-void AbsorbReturnedCapturesOnCleaner();
+// renut-ultimate (audit, 2026-12-15): returns once every work handed to QueueBackgroundReads is done (those not started are
+// run here). Before the render thread itself writes guest memory they may read (a memory export's results), or frees
+// host memory they may read (the kept exports).
+void WaitBackgroundReads();
 
 class Video {
 public:
@@ -431,6 +439,9 @@ public:
   // and banjo_deko3d_latency_trim's 10 s report line (empty when off).
   static void NotePresentingSwap(uint64_t swap);
   static std::string LatencyTrimReport();
+  // pgr4-nx (2026-12-07, renut_present_cpu_acquire; backend/present.cpp): the render thread's waits at its presents, the
+  // 10 s line (atomics: any thread; empty with no present).
+  static std::string PresentWaitReport();
   // banjo-nx (2026-10-19, latency batch 3, renut_engine/display_sync.cpp): the guest presents so far, and whether the
   // GPU has finished the frame of the 'index'-th (1-based): 1 yes, 0 not yet, -1 unknown (no such present, or a back
   // end without fence copies). Any thread; PresentDone never waits.
@@ -456,8 +467,12 @@ public:
   // kick to the GPU, and the open list ends here when it holds enough draws. And a draw recorded into the open list.
   static void KickLocked();
   static void NoteDrawLocked();
-  static plume::RenderCommandList *CommandListLocked();
-  static UploadRing &UploadsLocked();
+  // pgr4-nx (2026-12-09, the inlining pass): both inline (State() is; they were calls into video.cpp).
+  static plume::RenderCommandList *CommandListLocked() { return State().command_list; }
+  static UploadRing &UploadsLocked() {
+    auto &s = State();
+    return s.uploads[s.frame];
+  }
 
   // blur-nx (2026-11-17, audit #4, blur_renut_texture_pool): a render-target image given back (reused once the in-flight
   // frames are done with it), and one of the same description taken from the pool (null: none there; make one).
@@ -475,7 +490,13 @@ public:
   // ssasr-nx (2026-12-01): slot's level-0 query size as the shaders' texture size buffer has it (3 words; zeros for a
   // slot out of range or off deko3d), and a count that changes whenever any slot's size does.
   static const uint32_t *TextureSlotDimsLocked(uint32_t slot);
-  static uint64_t TextureSlotDimsEpochLocked();
+  // pgr4-nx (2026-12-08, A/B 503): the slots' TextureSlotDimsOk bytes and their count (render thread; valid once the
+  // null textures are made).
+  static const uint8_t *TextureSlotDimsOkLocked(uint32_t &count);
+  // pgr4-nx (2026-12-09, the inlining pass): inline, g_texture_slot_dims_epoch (above the class): the fast draw's
+  // spec test called into video.cpp for it at every draw (152 bytes with State()'s guard; 563 measured
+  // -0.77 % for the call left out by another route).
+  static uint64_t TextureSlotDimsEpochLocked() { return g_texture_slot_dims_epoch; }
   // The bindless texture slots taken (freed ones count until the in-flight
   // frames are done with them).
   static uint32_t TextureSlotsInUseLocked();
@@ -484,6 +505,8 @@ public:
   static void RetireLocked(std::unique_ptr<plume::RenderTextureView> view);
   static void RetireLocked(std::unique_ptr<plume::RenderBuffer> buffer);
   static void RetireLocked(std::unique_ptr<plume::RenderFramebuffer> framebuffer);
+  // Empties 'framebuffer' (one about to be made again): retired, or destroyed with renut_retire_replaced_framebuffers off.
+  static void DropFramebufferLocked(std::unique_ptr<plume::RenderFramebuffer> &framebuffer);
   static void RetireLocked(std::unique_ptr<plume::RenderDescriptorSet> set);
 
   // Records an RGBA8 upload into 'texture' (mip 0) through the frame's upload ring.

@@ -66,7 +66,7 @@ while ((Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 3
 if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; Write-Output "stopped pid $($p.Id) after $Seconds s" }
 else { Write-Output "Ryujinx exited by itself (code $($p.ExitCode))" }
 Start-Sleep -Seconds 2
-if (Test-Path $logs) { Copy-Item -Recurse $logs (Join-Path $out "logs") -Force }
+if (Test-Path (Join-Path $out "logs")) { Remove-Item -Recurse -Force (Join-Path $out "logs") }; if (Test-Path $logs) { Copy-Item -Recurse $logs (Join-Path $out "logs") -Force }
 foreach ($f in $rexLogs) { $p0 = Join-Path $swRoot $f; if (Test-Path $p0) { Copy-Item $p0 (Join-Path $out $f) -Force } }
 if ($Toml) { if (Test-Path $savedToml) { Copy-Item $savedToml $sdToml -Force; Remove-Item $savedToml } else { Remove-Item $sdToml -ErrorAction SilentlyContinue }; Write-Output "the SD's toml put back" }
 # This run's captures move out of the SD (the SD's folder no longer grows); older ones there are left alone.

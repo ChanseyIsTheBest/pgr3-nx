@@ -14,7 +14,8 @@ import argparse
 import re
 
 HALF = (r'([0-9.]+) fps, render thread ([0-9.]+) ms a frame, GPU ([0-9.]+) ms a frame \(([0-9.]+) s\)'
-        r'(?:, CPU [0-9.]+ ms a frame \(all threads\))?(?:, ([0-9.]+) draws a frame, render thread ([0-9.]+) us a draw)?')
+        r'(?:, CPU [0-9.]+ ms a frame \(all threads\))?(?:, main thread [0-9.]+ ms a frame)?(?:, stage(?: thread)? [0-9.]+ ms a frame)?'
+        r'(?:, ([0-9.]+) draws a frame, render thread ([0-9.]+) us a draw)?')
 PAT = re.compile(r'\[renut A/B\] (.*?) \(target (\d+)(?:, banjo_renut_ab_targets)?\): on ' + HALF + '; off ' + HALF)
 
 

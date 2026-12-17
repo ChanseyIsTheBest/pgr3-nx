@@ -56,7 +56,13 @@ SHIPPED = {
     # No forwarder of this port yet: three cores. A forwarder the user makes sets its own program id here.
     'banjo_forwarder_program_id': '""',
     'banjo_system_core_uam': 'false',
-    'banjo_xma_frame_cache': 'false',
+    # pgr3-nx (2026-12-14): on (app/pgr3_switch_defaults.toml says why).
+    'banjo_xma_frame_cache': 'true',
+    # (app/pgr3_switch_defaults.toml says why)
+    'renut_edram_stencil': 'false',
+    'sasrt_gpu_skip_cull_both': 'false',
+    'ssasr_capture_pool_mb': '96',
+    'banjo_xma_frame_cache_mb': '128',
     'banjo_shader_misses': '"sdmc:/switch/pgr3-nx/shader_misses"',
     # pgr3-nx (2026-12-02): these were set in dist/ by hand; the generator makes them now (COMMENTS, AFTER).
     'banjo_renut_stream_cache_mb': '384',
@@ -95,12 +101,12 @@ COMMENTS = {
     'banjo_renut_small_captures': ('replace', (
         '# pgr3-nx (2026-12-02, the per-draw batch\'s console A/B con63_batch1, Tokyo\'s start grid): two exact items that\n'
         '# cost PGR3\'s render thread more than they save (A/B 82 +1.7 %, A/B 232 +0.9 %, the on half slower in every\n'
-        '# window; docs/pgr3-draw-batch.md). Same pixels either way. (pgr3_fast_slot_prefetch, A/B 178, +2.4 %, is off\n'
-        '# by default in the NRO.)\n')),
+        '# window; docs/pgr3-draw-batch.md). Same pixels either way.\n')),
     'blur_renut_whole_repeat': ('replace', ''),
 }
 # Keys the base has not, put right after another key's line (else before the first [section]).
 AFTER = {
+    'banjo_xma_frame_cache_mb': 'banjo_xma_frame_cache',
     'msaa_level_handheld': 'msaa_level',
     'msaa_level_docked': 'msaa_level_handheld',
     'banjo_renut_smaa_handheld': 'msaa_level_docked',

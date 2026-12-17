@@ -324,3 +324,34 @@ barriers), #63 (more audio natives, core 3), #68 (raw vertex data swapped in the
 
 The replacements go into batch 2 after this run, by their measured shares; each is checked against the code first
 (several ideas of the first three tables turned out to be there already).
+
+## On the base of 2026-12-14 (dce791124, ports up to 773)
+
+The sync first left this batch out (docs/ultimate-sync.md). Parked on an eight-car Tokyo grid at night, plain builds, handheld at 720 lines, SMAA,
+CPU 1020 / GPU 460.8 / memory 1600, the render thread a 1,000 draws (the game picks other rivals every run, so the draws differ):
+
+| Build | Render thread a 1,000 draws | fps | Draws |
+|---|---|---|---|
+| 1.0.0's code (this batch in it) | 10.35 ms | 20.5 | 3,424 |
+| the new base without the batch | 12.36 ms (no prefetch rules), 12.02 ms (with) | 16.5, 21.3 | 3,727, 3,211 |
+| **the new base with what follows** | **10.47 ms** | **21.6** | 3,149 |
+
+The main thread a 1,000 draws: 9.5 -> 8.8 ms (the captures it no longer makes again).
+
+**In the base already, under PGR4's names:** #11 (`banjo_deko3d_stage_kick_submit`), #49 (`renut_fetch3d_mask_kept`), #84 (`renut_push_constants_skip_compare`,
+`renut_constants_by_group`), #109 (`renut_spec_bound_only`, `renut_fetch_same_kept`), #120 (`renut_draw_small_keeps`), #123 (`renut_fill_first_pass_skip`), #127
+(`renut_render_hold_state_lock`), #129 (A/B 249), #142 (`renut_mesh_objects_2way`), #150 (`renut_ib_header_prefetch`), #154 (`renut_fast_target_words`), #156
+(`renut_const_push_empty_exit`), #160 (`renut_whole_recheck_once`), #163 (`renut_key_spec_kept`), #168 (runs of six draws a ring slot,
+`renut_ring_draw_runs`), and the texture slots' prefetches off (`renut_fast_prefetches_late`).
+
+**Put back on top of it:**
+
+| # | A/B | What | Key |
+|---|---|---|---|
+| 119 | 413 | a kick's vertex conversions on the ring cleaner's thread | `pgr3_fills_off_thread` |
+| 124 | 421 | and its fetch data copies | `pgr3_fetch_copies_off_thread` |
+| 141 | 428 | no SetViewport when it would set nothing | `pgr3_viewport_skip` |
+| 144 | 430 | the next queued draw's lines asked for into the L2, not the L1 | `pgr3_ring_prefetch_l2` |
+| 80 | - | in another form: the capture pool keeps up to 8,192 (2,048 before). With `banjo_renut_small_captures` off, eight cars' 3,000 to 4,600 draws a frame had the render thread delete 15,000 to 18,000 captures a 10 s and the main thread make them again, 12.9 KB zeroed each; now 500 at most | `renut_capture_pool_count`, `ssasr_capture_pool_mb = 96` |
+| 116 | - | a framebuffer replaced goes with the frame, not at once: the upscale to 720 lines made one a frame (its target takes another image every frame) and the destructor waited for the command stage: 232 waits a 10 s, now 12. SMAA's and FXAA's the same way | always |
+| new | - | `renut_edram_stencil` and `sasrt_gpu_skip_cull_both` off: work at every draw, 0 uses in fifteen runs | the port's defaults |

@@ -19,4 +19,10 @@ void SetBeforeOpenHook(BeforeOpenHook hook);
 // before it reads a texture).
 uint64_t WaitAsyncReadsOver(uint32_t physical_first, uint32_t length, uint32_t max_ms);
 
+// Port 549 (fnxf_xiii-2, 2026-11-10): called on the reading thread before each synchronous NtReadFile writes guest
+// memory, with the buffer and its length (render/draw.cpp: the memexports pending over it written first). One hook;
+// null for none (the default).
+using BeforeReadHook = void (*)(uint32_t guest_buffer, uint32_t bytes);
+void SetBeforeReadHook(BeforeReadHook hook);
+
 }  // namespace rex::kernel::xboxkrnl

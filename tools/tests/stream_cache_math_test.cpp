@@ -10,6 +10,10 @@
 //    OverlapCheckWanted (the share rule only while evicting: Ocean View's copies at 80-96 % of the cap and no eviction
 //    are not checked, Sanctuary Falls' while it evicts are; past the cap always; -1 and 0); AppendUnseen (the kick
 //    notes without the last eight's repeats).
+//  - Port 536 (sasrt-nx's patch 7): KickFetchRange (a vertex fetch constant's range: type 3 needed below 78, not from 78
+//    on; no address, no size, an address at 512 MB or past it: none; the 256 lead bytes from an address of 256 on, not
+//    below; the size is w1's word count in bytes, its endian bits dropped); AppendUnseenCapped (a recording's ranges
+//    stop at the cap, a repeat at the cap adds nothing, nothing noted is lost below it).
 //
 // Build: clang++ -std=c++20 -O2 -static -I app/src tools/tests/stream_cache_math_test.cpp -o scm && ./scm (exit 0: all pass)
 #include "renut_engine/gpu/render/stream_cache_math.h"
@@ -19,6 +23,8 @@
 #include <vector>
 
 using renut::gpu::AppendUnseen;
+using renut::gpu::AppendUnseenCapped;
+using renut::gpu::KickFetchRange;
 using renut::gpu::CoversHalf;
 using renut::gpu::EvictTargetBytes;
 using renut::gpu::KickRange;
@@ -86,6 +92,23 @@ int main() {
   Check(!RefusedRecently(1000, 999, 300), "memo: the frame count went back");
   Check(!RefusedRecently(1000, 1000, 0), "memo: no window");
 
+  // pgr4-nx (2026-12-07, renut_whole_written_backoff): the written streams' backoff. From 4 refusals: 8, 16, ... 128.
+  Check(renut::gpu::WrittenBackoffFrames(0, 4, 8, 128) == 0 && renut::gpu::WrittenBackoffFrames(3, 4, 8, 128) == 0,
+        "backoff: none under the streak");
+  Check(renut::gpu::WrittenBackoffFrames(4, 4, 8, 128) == 8, "backoff: the first wait at the streak");
+  Check(renut::gpu::WrittenBackoffFrames(5, 4, 8, 128) == 16 && renut::gpu::WrittenBackoffFrames(8, 4, 8, 128) == 128,
+        "backoff: doubling to the cap");
+  Check(renut::gpu::WrittenBackoffFrames(9, 4, 8, 128) == 128 &&
+            renut::gpu::WrittenBackoffFrames(0xFFFFFFFFu, 4, 8, 128) == 128,
+        "backoff: the cap holds (no overflow, a bounded loop)");
+  Check(renut::gpu::WrittenBackoffFrames(10, 4, 0, 128) == 0 && renut::gpu::WrittenBackoffFrames(10, 4, 8, 0) == 0,
+        "backoff: off with no first wait or no cap");
+  Check(renut::gpu::WrittenBackoffFrames(4, 4, 200, 128) == 128, "backoff: a first wait over the cap is the cap");
+  // RefusedRecently's window then: a 128-frame wait from frame 1000 ends at 1128.
+  Check(RefusedRecently(1000, 1127, renut::gpu::WrittenBackoffFrames(8, 4, 8, 128)) &&
+            !RefusedRecently(1000, 1128, renut::gpu::WrittenBackoffFrames(8, 4, 8, 128)),
+        "backoff: the wait as RefusedRecently's window");
+
   // Port 520: when the overlap check runs. 1 MB minimum, a 256 MB cap, 75 %, two minutes of pressure.
   const uint64_t KB = 1024, min = 1 * MB, pct = 75;
   const int64_t two_min = 3600;
@@ -132,6 +155,108 @@ int main() {
     std::vector<std::pair<uint32_t, uint32_t>> empty;
     AppendUnseen(empty, &a, 1, 8);
     Check(empty.size() == 1, "notes: an empty list takes the first");
+  }
+
+  // Port 536: a vertex fetch constant's range (index, the streams' first 78, w0, w1, the 256 lead bytes).
+  {
+    using R = std::pair<uint32_t, uint32_t>;
+    R out{7, 7};
+    Check(KickFetchRange(64, 78, 0x00100003u, 0x00000402u, 256, out) && out == R{0x00100000u - 256, 0x400u + 256},
+          "64, type 3: the buffer with its lead (w1's endian bits dropped)");
+    out = {7, 7};
+    Check(!KickFetchRange(64, 78, 0x00100002u, 0x00000400u, 256, out) && out == R{7, 7},
+          "64, type 2 (a texture's words): none, out untouched");
+    Check(!KickFetchRange(77, 78, 0x00100000u, 0x00000400u, 256, out), "77, type 0: none");
+    Check(KickFetchRange(78, 78, 0x00100000u, 0x00000400u, 256, out) && out == R{0x00100000u - 256, 0x400u + 256},
+          "78 (a stream's): any type");
+    Check(KickFetchRange(95, 78, 0x00100002u, 0x00000400u, 256, out), "95, type 2: still a stream's");
+    Check(!KickFetchRange(80, 78, 0x00000003u, 0x00000400u, 256, out), "no address: none");
+    Check(!KickFetchRange(80, 78, 0x00100003u, 0x00000003u, 256, out), "no size (endian bits only): none");
+    Check(!KickFetchRange(80, 78, 0x20000003u, 0x00000400u, 256, out), "at 512 MB: none");
+    Check(KickFetchRange(80, 78, 0x1FFFFF03u, 0x00000400u, 256, out) && out == R{0x1FFFFF00u - 256, 0x400u + 256},
+          "just under 512 MB: in");
+    Check(KickFetchRange(80, 78, 0x00000103u, 0x00000400u, 256, out) && out == R{0x100u - 256, 0x400u + 256},
+          "at 256: the lead from 0");
+    Check(KickFetchRange(80, 78, 0x000000F3u, 0x00000400u, 256, out) && out == R{0xF0u, 0x400u}, "below 256: no lead");
+    Check(KickFetchRange(80, 78, 0x00100003u, 0xFFFFFFFFu, 256, out) && out == R{0x00100000u - 256, 0x3FFFFFCu + 256},
+          "the largest size: 24 bits of words");
+    Check(KickFetchRange(80, 78, 0x00100003u, 0x00000400u, 0, out) && out == R{0x00100000u, 0x400u}, "no lead asked");
+  }
+
+  // Port 536: a recording's ranges, capped.
+  {
+    using R = std::pair<uint32_t, uint32_t>;
+    std::vector<R> list;
+    const R a{0x1000, 64}, b{0x2000, 64}, c{0x3000, 64};
+    const R two[2] = {a, b};
+    Check(AppendUnseenCapped(list, two, 2, 32, 3) && list.size() == 2, "under the cap: all in");
+    Check(AppendUnseenCapped(list, two, 2, 32, 3) && list.size() == 2, "repeats under the cap: nothing, nothing lost");
+    const R more[2] = {c, R{0x4000, 64}};
+    Check(!AppendUnseenCapped(list, more, 2, 32, 3) && list.size() == 3 && list[2] == c, "past the cap: cut at it");
+    Check(!AppendUnseenCapped(list, &a, 1, 32, 3) && list.size() == 3, "at the cap: nothing more");
+    Check(AppendUnseenCapped(list, static_cast<const R *>(nullptr), 4, 32, 3) && list.size() == 3,
+          "at the cap, no entries: nothing left out");
+    std::vector<R> big;
+    for (uint32_t i = 0; i < 100; ++i) {
+      const R r{0x10000 + i * 0x100, 16};
+      AppendUnseenCapped(big, &r, 1, 32, 64);
+    }
+    Check(big.size() == 64 && big.back() == R{0x10000 + 63 * 0x100, 16}, "a long recording: the first 64 kept");
+  }
+
+  // Port 541 (wwe2k14-nx's 0906b13f): the volatile stream rule and the hand-over's size floor (self-contained).
+  {
+    namespace rg = renut::gpu;
+    Check(rg::kVolatileChanges == 8 && rg::kVolatileProbe == 16, "the rule's numbers: 8 changes in a row, every 16th");
+    Check(!rg::VolatileStreamSkip(false, 200, 5), "key off: never skipped");
+    bool below = true;
+    for (uint32_t c = 0; c < 8; ++c)
+      below = below && !rg::VolatileStreamSkip(true, c, 5);
+    Check(below, "under 8 changes in a row: hashed");
+    Check(rg::VolatileStreamSkip(true, 8, 1) && rg::VolatileStreamSkip(true, 9, 15), "8 or more in a row: skipped");
+    Check(!rg::VolatileStreamSkip(true, 8, 0) && !rg::VolatileStreamSkip(true, 20, 16) &&
+              !rg::VolatileStreamSkip(true, 20, 32),
+          "8 or more: the 16th conversion (0, 16, 32...) is hashed, the probe");
+    Check(rg::VolatileStreamSkip(true, 255, 17) && rg::VolatileStreamSkip(true, 8, 0xFFFFFFFFu),
+          "a counter far on stays skipped between probes");
+    // A run: the entry converted again and again with new bytes; then the bytes hold at a probe.
+    {
+      uint32_t changes = 0, seen = 0, hashed = 0;
+      for (int i = 0; i < 65; ++i) {  // always changing
+        const uint32_t n = seen++;
+        if (rg::VolatileStreamSkip(true, changes, n))
+          continue;
+        ++hashed;
+        changes = rg::VolatileChangesAfter(changes, false);
+      }
+      // 8 hashed to reach the run, then probes at conversions 16, 32, 48 and 64 (conversion 0 is among the first 8).
+      Check(hashed == 8 + 4, "65 changing conversions: 8 hashed, then 4 probes (12, not 65)");
+      Check(changes >= rg::kVolatileChanges, "still volatile after the probes found changed bytes");
+      // Bytes hold from here on: skipped until the next probe, which finds them held and clears the run.
+      uint32_t skipped = 0;
+      for (;;) {
+        const uint32_t n = seen++;
+        if (rg::VolatileStreamSkip(true, changes, n)) {
+          ++skipped;
+          continue;
+        }
+        changes = rg::VolatileChangesAfter(changes, true);
+        break;
+      }
+      Check(changes == 0 && skipped == 15, "a probe that finds the bytes held clears the run (15 skipped before it)");
+      Check(!rg::VolatileStreamSkip(true, changes, seen), "then it is hashed at every conversion again");
+    }
+    Check(rg::VolatileChangesAfter(0, false) == 1 && rg::VolatileChangesAfter(7, false) == 8, "a change adds one");
+    Check(rg::VolatileChangesAfter(255, false) == 255 && rg::VolatileChangesAfter(254, false) == 255,
+          "saturates at 255: no wrap back under 8");
+    Check(rg::VolatileChangesAfter(200, true) == 0 && rg::VolatileChangesAfter(0, true) == 0, "held: the run is 0");
+
+    Check(rg::HandOverSizeEnough(1, 1, 0) && rg::HandOverSizeEnough(1, 1, -5), "min 0 or below: any size (as before)");
+    Check(!rg::HandOverSizeEnough(1, 1, 4096) && !rg::HandOverSizeEnough(64, 63, 4096), "under 4096 texels: copied");
+    Check(rg::HandOverSizeEnough(64, 64, 4096) && rg::HandOverSizeEnough(1280, 720, 4096), "4096 and more: handed over");
+    Check(rg::HandOverSizeEnough(4096, 1, 4096) && !rg::HandOverSizeEnough(0, 4096, 4096), "the product counts, 0 wide: no");
+    Check(rg::HandOverSizeEnough(0xFFFFFFFFu, 0xFFFFFFFFu, 0x7FFFFFFFFFFFFFFFll) == true,
+          "no overflow: a 64-bit product against a 64-bit floor");
   }
 
   if (failures)
