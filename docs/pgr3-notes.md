@@ -1553,7 +1553,15 @@ empty (the build's table is app/out/renut_switch/shader_cache_switch.cpp, made f
 `--table` the build's shader_cache_switch.cpp (the same 313 entries as 1.0.0's table, every one equal) and the fresh GLSL:
 12,279 pipelines from 9,908 sampled records, 97 of 207 pixel shaders drawn (out/release1218/predicted.txt; 1.0.0's 11,718).
 
-**On the console** (CPU 1020 / GPU 460.8 / memory 1600 MHz, handheld, the player's own shader files): the MAKO build with
-`banjo_renut_upscale_filter = 6` (relmako): menus 30 fps, Tokyo's race drawn, 17 to 27 fps in the race's 10 s windows; dynamic
-resolution took the 3D image under 720 lines and MAKO's FP16 form scaled it up in 1.7 to 2.5 ms a frame; no crash.
-The release linked again with the fresh shaders (relfix, the same clocks, handheld, `banjo_renut_upscale_filter` 0): menus 30 fps, Tokyo's race drawn, 17 to 27 fps in the race's 10 s windows, no crash, only XMPGetInfo in the log.
+**On the console** (CPU 1020 / GPU 460.8 / memory 1600 MHz, handheld, the player's own shader files, dynamic resolution off:
+the 3D at 720 lines; the renderer's 10 s reports):
+- The MAKO build with `banjo_renut_upscale_filter = 6` (relmako): menus 30 fps (the frame limiter the limit); the race's load stalled
+  31 s on shader compiles; the race 11 to 25 fps by window, the GPU 40 to 81 ms a frame and the render thread 20 to 51 ms: the GPU the
+  limit. MAKO's FP16 form 1.6 to 2.5 ms a frame, once a frame. No crash.
+- The release linked again with the fresh shaders (relfix, `banjo_renut_upscale_filter` 0): menus 30 fps, the game thread waiting 740 to
+  900 ms a second on the frame limiter; 63 variants the prebuild waited for in the front end (1 % lows down to 2 fps in those windows).
+  The race's load: one frame of 29 s, 68 compiles a draw waited for (2.9 MB of GLSL, 14:24:35 to 14:25:04). The player's cache of
+  12-15 lacks the variants of this build's keys; the run puts the cache copy back, so every test run compiles them again, a player
+  once. The race (70 s of it): 13.7 to 14.3 fps, the GPU 70 to 73 ms a frame, the render thread 28 to 31 ms, the game thread waiting on
+  Swap's frames-ahead limit about 100 ms a second: the GPU the limit; no compiles after its first seconds (8). No crash, only
+  XMPGetInfo in the log. (An earlier note here had 17 to 27 fps for the race: those were the menus' 1 % lows.)
