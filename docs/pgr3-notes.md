@@ -1574,6 +1574,9 @@ the 3D at 720 lines; the renderer's 10 s reports):
 - **What the installer lacks:** all 37 of the race-load compiles were vertex shaders with the raw vertex inputs' words (1430 +
   location, pgr3_gpu_raw_vertex_inputs, 12-15). deko3d_variant_cache.py adds those only with `--raw-inputs LIST` (a list recorded
   by a build with the packed vertex elements), which the 1.0.1 make_release run did not pass: none of the installer's 6,721
-  variants has them. Next: `--variant-arg=--raw-inputs --variant-arg=<the player's card list>` in make_release.py, the coverage
-  measured with it too.
+  variants has them. The player's card list does not serve: it was recorded before the packed vertex elements (the tool gave
+  layouts for 38 vertex shaders, and 1 of the 38 layouts the console asked for was among them: location 0 as format 3,
+  R32G32B32_FLOAT, where 1.0.1 asks 13, R16G16B16A16_SSCALED). Not shipped. It needs lists recorded by 1.0.1 itself (one race in
+  each city, the run's pipeline_list.bin kept before the player's is put back), then make_release.py with
+  `--variant-arg=--raw-inputs --variant-arg=<those lists>`.
 
