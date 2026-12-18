@@ -1565,3 +1565,15 @@ the 3D at 720 lines; the renderer's 10 s reports):
   once. The race (70 s of it): 13.7 to 14.3 fps, the GPU 70 to 73 ms a frame, the render thread 28 to 31 ms, the game thread waiting on
   Swap's frames-ahead limit about 100 ms a second: the GPU the limit; no compiles after its first seconds (8). No crash, only
   XMPGetInfo in the log. (An earlier note here had 17 to 27 fps for the race: those were the menus' 1 % lows.)
+- The release with the 1.0.1 installer's own 99 % files (inst99: its deko3d_glsl.bin, deko3d_shaders.bin of 7,013 variants and
+  pipeline_list.bin in place of the player's, everything renamed back after): front end 30 fps, 35 compiles waited for (2 by a
+  draw, 33 by the prebuild); the race's load 37 compiles a draw waited for, the longest render-thread frame 1.6 s (29 s with the
+  player's old cache); the race 22 to 28 fps (12.8 in the window right after the load), the GPU 36 to 44 ms a frame, the render
+  thread 18 to 23 ms: the GPU the limit, no compiles. 118 uam compiles in all (180 with the old cache). The scripted route went
+  another way this time (the wrong way into a tunnel by the end), so the races' frame rates are not a like-for-like comparison.
+- **What the installer lacks:** all 37 of the race-load compiles were vertex shaders with the raw vertex inputs' words (1430 +
+  location, pgr3_gpu_raw_vertex_inputs, 12-15). deko3d_variant_cache.py adds those only with `--raw-inputs LIST` (a list recorded
+  by a build with the packed vertex elements), which the 1.0.1 make_release run did not pass: none of the installer's 6,721
+  variants has them. Next: `--variant-arg=--raw-inputs --variant-arg=<the player's card list>` in make_release.py, the coverage
+  measured with it too.
+
