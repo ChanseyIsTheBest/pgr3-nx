@@ -1579,4 +1579,9 @@ the 3D at 720 lines; the renderer's 10 s reports):
   R32G32B32_FLOAT, where 1.0.1 asks 13, R16G16B16A16_SSCALED). Not shipped. It needs lists recorded by 1.0.1 itself (one race in
   each city, the run's pipeline_list.bin kept before the player's is put back), then make_release.py with
   `--variant-arg=--raw-inputs --variant-arg=<those lists>`.
+- **The fix, shipped (installer 9f61851):** five lists recorded by 1.0.1 itself, one driven street race a city
+  (out/con_base770/lists101/<city>.bin, `train1218_<city>.toml`, no pipeline list at the start, the installer's 99 % files in
+  place of the player's), then make_release.py with `--variant-arg=--raw-inputs` for each: layouts of 30 vertex shaders, 216 of
+  the 1,731 variants at 95 % and 572 of the 6,743 at 99 %. Of inst99's 38 race-load compiles, 19 have their layout in the set (the
+  rest are layouts the Playtime races never drew: the eight-car race's cars). Tokyo's list alone gave 18 of them.
 
