@@ -1500,3 +1500,60 @@ XMPSetVolume call and those names.
 
 On the PC build the front end's music restarts every five seconds ("0.0 s of audio decoded (Opus)" for PGR3_UI_music.mp3's stand-in):
 seen in these runs, not looked into (the console plays it).
+
+## 1.0.1: the base at 5adb06d02, trained again, PGO + LTO (2026-12-18, the user: "Sync up with the base and prepare instrumented builds for both PGR3 and PGR4 and make a final build for both bumped up by 0.0.1 with PGO+LTO", "make sure to turn off all logging besides crash logging for PGO+LTO build")
+
+**The sync:** docs/ultimate-sync.md, "Ports 792 to 907". Two bugs of the base's port 906 found and fixed on the way (both sent to the
+base): a PC build failed on `REX_R1`, and the vec3 load edit (idea 359) nested two of its scopes so a copy read the wrong address
+(the guarded PC run: `sub_821F1FB0`'s copy wrote another float). The guarded run again with the fix (verify_1218b, 540 s, the Tokyo
+script): 388 million calls compared, 0 differences.
+
+**Shaders:** the synced XenosRecomp, GLSL passes (pwl_exact new) and uam (its kill switches) made the package and the variant
+cache again on the fast PC: 1,698 variants from the card's recorded pipelines, 8.6 MB, none failed (out/con_base770/shaders_1218.bin).
+The cache tag stays `uam110-sw8-bnx7`, so the player's cache of 12-15 still loads.
+
+**Instrumented:** `-DBANJO_PGO=generate -DSASRT_HOT_IN_PLACE=ON -DSASRT_HOT_GUARD_FORMS=OFF`, no LTO (GCC instruments before its
+inliner), on the fast PC (app/out/sw-pgo-gen1218; out/con_base770/gen1218.nro, 81.6 MB, symbols out/prof/gen1218.elf). In the
+emulator it reached Tokyo's race and drew it as before.
+
+**Trained** on the console as for 1.0.0, one Playtime street race in each of the five cities with the scripted driving
+(tools/make_pgo_train_toml.py --city C --drive-s 600: out/con_base770/train1218_*.toml), CPU 1020 / GPU 460.8 / memory 1600 MHz.
+In Tokyo the car finished the lap (the results at 700 s). The five streams (6.9 to 7.0 MB each) merged on the fast PC
+(`tools/pgo_merge.py ... --all`): 499 .gcda files, summary runs = 5; the 1.0.0 profile is kept there as pgo-inplace_100. The
+player's files were set aside and put back (the save as before, the five test logs removed).
+
+**Release:** `-DBANJO_PGO=use -DBANJO_SWITCH_LTO=ON -DBANJO_SWITCH_LTO_JOBS=14 -DBANJO_RENUT_RELEASE_SHADERS=ON`, the four shaders the
+game makes at run time built in (`tools/renut_release_shaders.py --keep tools/pgr3_nro_shaders.json`), version 1.0.1. Logging: the
+built-in settings keep `log_level = "off"` and `log_file_writer = false`, with which the base writes no log, no deko3d.log and no
+rex_profile.log, and keeps stderr in memory for a crash report: only logs/rex/rex_crash.log (and rex_assert.log) at a crash.
+
+**MAKO and uam patch 19 (base ports 945 to 948; the user: "put in the MAKO and uam commits ... don't bother with retraining
+since only a small part of the code not related to CPU will change"):** `tools/ult_port_sync.py` with 48d26006f and 667b7a7c6
+(20 files clean, none in conflict; the Katamari defaults skipped), `tools/tests/mako_upscale_test.py`, MAKO's GPL-3.0-or-later
+notice in THIRD_PARTY_NOTICES.md and dist/switch/README.txt. The game menu's Upscaling row gains MAKO
+(`banjo_renut_upscale_filter` 6, its fast FP16 form on by default); the default stays bilinear (0). The PC uam rebuilt with patch
+19 on the fast PC, then the release again with the same profile (pgo-inplace, no new training), no profile mismatch warnings.
+Patch 19 changes only a shader that packs a texture result into halves: the variant cache of the player's recorded pipelines
+with it on and off (`UAM_BANJO_FLAGS2=4`) is byte-identical (1,669 variants), so the player's cache and the installer's shader
+files are unchanged by it.
+
+**A stale shader build, found by the installer's test:** `tools_fast/p3_shaders_1218.bat` copied the new XenosRecomp.exe into
+app/out/pc/xenos_recomp/build/XenosRecomp/ without its dxcompiler.dll and dxil.dll, so it loaded a DXC without SPIR-V
+("SPIR-V CodeGen not available", every shader): no SPIR-V, and glsl_opt, the package and the NRO's four shaders were made from
+the GLSL of 12-03 by the passes of 12-18. The page's GLSL against it: 100 the same, 209 different (1.0.0's test: 273 and 36).
+With the two DLLs beside the exe (`p3_shaders_fix.bat`): 313 SPIR-V, and the page against the native GLSL 273 the same, 36
+different (the 11 no-fall-through shaders among them, which the page does not rewrite, and DXC's version), as for 1.0.0. Two of
+the NRO's four shaders (ps_2d09adad45f92e67, ps_75c2852f48c8a45f) differed: the release linked again with them
+(`p3_rel_fix.bat`, 2 minutes): 56,889,530 bytes, out/con_base770/rel1218.nro (the stale one kept as rel1218_staleshaders.nro).
+The out/sync1218 variant cache was made from the stale GLSL too (not used for anything shipped).
+
+**The prediction for the installer:** the synced `tools/switch_shaders.ps1` leaves out/deko3d_shaders/shader_cache_deko3d.cpp
+empty (the build's table is app/out/renut_switch/shader_cache_switch.cpp, made from the PC build's), so
+`deko3d_variant_predict.py --table` on it predicted from no shaders ("0 pixel shaders drawn of 0", 1,516 pipelines). With
+`--table` the build's shader_cache_switch.cpp (the same 313 entries as 1.0.0's table, every one equal) and the fresh GLSL:
+12,279 pipelines from 9,908 sampled records, 97 of 207 pixel shaders drawn (out/release1218/predicted.txt; 1.0.0's 11,718).
+
+**On the console** (CPU 1020 / GPU 460.8 / memory 1600 MHz, handheld, the player's own shader files): the MAKO build with
+`banjo_renut_upscale_filter = 6` (relmako): menus 30 fps, Tokyo's race drawn, 17 to 27 fps in the race's 10 s windows; dynamic
+resolution took the 3D image under 720 lines and MAKO's FP16 form scaled it up in 1.7 to 2.5 ms a frame; no crash.
+The release linked again with the fresh shaders (relfix, the same clocks, handheld, `banjo_renut_upscale_filter` 0): menus 30 fps, Tokyo's race drawn, 17 to 27 fps in the race's 10 s windows, no crash, only XMPGetInfo in the log.

@@ -106,6 +106,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #endif
 #include "renut_engine/gpu/banjo_renut_record.h"  // banjo-nx (package 28b)
 #include <rex/cvar.h>
+#include <rex/filesystem.h>  // port 794: GetExecutableFolder (the draw census beside the NRO)
 // asura-nx (v1.0.2): a whole depth clear to 1.0 clears only the box drawn since the last one, and a whole float-only
 // depth resolve into a texture of the same size draws only the union of the last two boxes (shadow maps). NOT exact: a
 // depth write outside the tracked paths, or a write to the resolve texture by another path, is missed. asura-nx sets it
@@ -122,6 +123,7 @@ static inline bool AsuraShadowDirtyRectOn() {
 // sasrt-nx (2026-11-08): renut-ultimate's keys this file reads (defined in gpu/ultimate.cpp).
 REXCVAR_DECLARE(bool, sasrt_renut_texture_memo_fetch_only);
 REXCVAR_DECLARE(bool, sasrt_renut_texture_memo_fetch_only_verify);
+REXCVAR_DECLARE(bool, renut_cube_twin);  // port 823 (render/textures.cpp)
 
 // banjo-nx (2026-10-17, a diagnostic for the deko3d renderer's missing river water): draws that read memexport results
 // as vertices take them through the CPU path (wait for the export, read it back) instead of stream_convert_cs.
@@ -3521,11 +3523,14 @@ bool SsasrPingPongOn();
 bool SsasrPingPongKeyOn();  // port 454: the key alone (no A/B), latched
 void PingPongReport();
 // pgr3-nx (2026-12-14, pgr3_post_handover): see Pgr3TakeForCoverLocked.
-REXCVAR_DEFINE_BOOL(pgr3_post_handover, true, "PGR3/Renderer",
+// Port 794: off in the base. The proof that a pass covers its target knows PGR3's full-screen vertex shader alone (Pgr3TakeForCoverLocked);
+// on, every other game's draws into a handed target take the slow path for nothing. pgr3-nx turns it on in its own defaults.
+REXCVAR_DEFINE_BOOL(pgr3_post_handover, false, "PGR3/Renderer",
                     "deko3d: a resolve left in a colour target's image (banjo_deko3d_color_handover) is not copied out when a "
                     "full-screen pass of the game is proven to draw over the whole target: the texture keeps the image, the target takes "
                     "another. Nor before passes proven to draw over a corner only, until something needs the rest. The same texels. "
-                    "In-run A/B 433")
+                    "In-run A/B 433. The proof knows PGR3's post-processing vertex shader only (pgr3-nx: 1.2 ms of GPU a frame): off in "
+                    "the base")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 inline bool Pgr3PostHandOverOn() {
   static const bool on = REXCVAR_GET(pgr3_post_handover) && IsDeko3DSw();
@@ -5424,6 +5429,8 @@ bool IsSkinOnceVs(uint64_t hash);
     g.vs_input_locations = (SparseStreamsOn() && !r.pixel() && r.entry) ? vs_locs : ~0u;
     g.smaa_only = r.pixel() && SmaaOnlyCompositePs(r.hash);  // ssasr-nx (2026-12-01)
     g.composite = r.pixel() && (CompositePs(r.hash) || g.smaa_only);
+    g.composite_earlier = r.pixel() && CompositeEarlierPs(r.hash);  // the user (2026-12-18, Katamari)
+    g.ui_follow = r.pixel() && UiFollowPs(r.hash);                  // the user (2026-12-18, Katamari)
     g.skin_once = !r.pixel() && IsSkinOnceVs(r.hash);  // banjo-nx (2026-10-27)
     g.literal_runs = r.entry && r.entry->literalCount ? LiteralRunsOf(r.entry) : nullptr;
     g.has_literals = r.entry && r.entry->literalCount;  // banjo-nx (2026-10-27)
@@ -7134,6 +7141,16 @@ bool TextureEpochPrefetchOn_slow_() {
 // the previous call's (the same slots, each slot's four words the same): g_texture_fills counts the calls.
 // banjo-nx (2026-10-26, Unleashed-style step 1, banjo_renut_persistent_shared): the draws' SharedConstants, kept
 // from one draw to the next, and what the last draws left in it beyond the words every draw sets.
+// Port 823 (tekken6-nx, 2026-11-25): the fetch slots the current draw's shaders sample as cubes (FillTextures' cube twins).
+// 0 with renut_cube_twin off, so FillTextures' pass below never runs.
+u32 g_draw_cube_mask = 0;
+inline u32 DrawCubeMask(const ShaderCacheEntry *vs, const ShaderCacheEntry *ps) {
+  static const bool on = REXCVAR_GET(renut_cube_twin);
+  if (!on)
+    return 0u;
+  return (vs ? ShaderCubeFetchMask(vs->shaderFlags) : 0u) | (ps ? ShaderCubeFetchMask(ps->shaderFlags) : 0u);
+}
+
 struct DrawSharedTrack {
   bool ready = false;
   u32 texture_slots = 0;  // FillTextures' last mask: the slots whose words may not be the defaults
@@ -8280,6 +8297,19 @@ ReuseRing g_reuse_fetch, g_reuse_textures;
   }
   if (fill_timing) [[unlikely]]
     g_fill_t[2] += FillTicks() - fill_tick;  // pgr4-nx (renut_steady_census): the main pass
+  // Port 823 (tekken6-nx, 2026-11-25, Azazel's crystal body): a slot the draw's shaders sample as a cube (g_draw_cube_mask, from
+  // the shaders' kShaderFlagCubeShift bits) that holds a 2D texture gets that texture's cube twin (the image on all six
+  // faces, CubeTwinSlotLocked): Xenos reads the face's coordinates on the one image, the host cube read would get the
+  // null cube. Every path above ends with the slot's 2D word in place, so this pass covers them all.
+  for (u32 bits = g_draw_cube_mask & fetch_mask; bits; bits &= bits - 1) {
+    const u32 r = u32(std::countr_zero(bits));
+    const u32 index_2d = sc.texture_indices[0][r];
+    if (index_2d == kNullTextureSlot)
+      continue;  // a real cube (or nothing) is in the slot
+    const u32 cube = CubeTwinSlotLocked(index_2d, fetches[r]);
+    if (cube != sc.texture_indices[2][r])
+      SetShared(sc, sc.texture_indices[2][r], cube);
+  }
   if (by_base_met) [[unlikely]]
     FetchByBaseCount(by_base_met, by_base_could);  // port 544: the census (with the key or without it)
   // banjo-nx (2026-10-23, batch 6): see same_as_last. The slots outside the mask hold the defaults in both.
@@ -11464,7 +11494,11 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
     const plume::RenderInputSlot slot(stream, hs.host_stride, plume::RenderInputSlotClassification::PER_VERTEX_DATA);
     BindHashed(cmd, view, slot);
   }
-  if (!(g_bound.zero_bound && ZeroStreamOnceOn())) {  // pgr4-nx (A/B 590): once a list
+  // Port 899 (ncaa14_deko3d_zero_stream_slot): on deko3d the zero stream sits on a slot the layout leaves free, which a
+  // later layout may use for a real stream: bound at every draw (SetVertexBuffer skips a bind the slot already holds), and
+  // never taken for "bound once a list" (that holds for slot 16 alone, which no other bind uses).
+  const bool zero_fixed_slot = layout.zero_slot == kZeroStreamSlot;
+  if (!(zero_fixed_slot && g_bound.zero_bound && ZeroStreamOnceOn())) {  // pgr4-nx (A/B 590): once a list
     if (!g_bound.zero_stream) {
       g_bound.zero_stream = Video::UploadsLocked().Allocate(kZeroStreamSize, 16);
       if (!g_bound.zero_stream)
@@ -11472,9 +11506,9 @@ bool BindWholeStreams(const HostVertexLayout &layout, CachedStream *const copies
       FillMissingInputDefaults(g_bound.zero_stream.cpu);  // keflings-nx (2026-10-30)
     }
     const plume::RenderVertexBufferView zero_view(g_bound.zero_stream.ref, kZeroStreamSize);
-    const plume::RenderInputSlot zero_slot(kZeroStreamSlot, 0);
+    const plume::RenderInputSlot zero_slot(layout.zero_slot, 0);
     SetVertexBuffer(cmd, zero_view, zero_slot);
-    g_bound.zero_bound = true;
+    g_bound.zero_bound = zero_fixed_slot;
   }
   if (place >= 0) {
     *vertex_offset = int32_t(place);
@@ -11626,7 +11660,11 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
     BindHashed(cmd, view, slot);
   }
 
-  if (!(g_bound.zero_bound && ZeroStreamOnceOn())) {  // pgr4-nx (A/B 590): once a list
+  // Port 899 (ncaa14_deko3d_zero_stream_slot): on deko3d the zero stream sits on a slot the layout leaves free, which a
+  // later layout may use for a real stream: bound at every draw (SetVertexBuffer skips a bind the slot already holds), and
+  // never taken for "bound once a list" (that holds for slot 16 alone, which no other bind uses).
+  const bool zero_fixed_slot = layout.zero_slot == kZeroStreamSlot;
+  if (!(zero_fixed_slot && g_bound.zero_bound && ZeroStreamOnceOn())) {  // pgr4-nx (A/B 590): once a list
     if (!g_bound.zero_stream) {
       g_bound.zero_stream = Video::UploadsLocked().Allocate(kZeroStreamSize, 16);
       if (!g_bound.zero_stream)
@@ -11634,9 +11672,9 @@ bool BindStreams(const GuestDevice &device, const DrawCall &call, const ShaderRe
       FillMissingInputDefaults(g_bound.zero_stream.cpu);  // keflings-nx (2026-10-30)
     }
     const plume::RenderVertexBufferView zero_view(g_bound.zero_stream.ref, kZeroStreamSize);
-    const plume::RenderInputSlot zero_slot(kZeroStreamSlot, 0);
+    const plume::RenderInputSlot zero_slot(layout.zero_slot, 0);
     SetVertexBuffer(cmd, zero_view, zero_slot);
-    g_bound.zero_bound = true;
+    g_bound.zero_bound = zero_fixed_slot;
   }
   return true;
 }
@@ -15775,6 +15813,17 @@ void FinishRecordingLocked(VideoState &) {
 // whatever is there, here the read faulted the render thread in ConvertVertices (dishonored-nx: guest 0x9192B000, its
 // rex_crash.log of 2026-10-29). Host memory (a draw's copied user-pointer vertices) is always readable.
 // 'memo' false: without the kept answers below, which are the render thread's (a conversion on another thread).
+//
+// Port 863 (watchdogs-nx 2026-12-05; rex/system/access_gen_rule.h): the generation an answer is kept under is the heap's
+// own, or for a range inside one 16 MiB chunk of the heap that chunk's, not the whole process's: a decommit or release
+// elsewhere (a streaming game's every few frames) no longer takes every kept answer with it. renut_readable_memo_chunks
+// false: g_page_access_generation, as before.
+REXCVAR_DEFINE_BOOL(renut_readable_memo_chunks, true, "Renut",
+                    "Renut's renderer: a range found readable (the vertex fills' check) is kept under its heap's, or for "
+                    "a range inside one 16 MiB chunk its chunk's, page-access generation instead of the whole process's, "
+                    "so a decommit, release or protect in another chunk keeps the answer (needs sasrt_rt2_readable_memo). "
+                    "The same answers. false: the process's generation, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 static bool GuestBytesReadable(const u8 *p, size_t len, bool memo = true) {
   if (!p || !len)
     return true;
@@ -15816,24 +15865,35 @@ static bool GuestBytesReadable(const u8 *p, size_t len, bool memo = true) {
     const rex::memory::BaseHeap *heap = nullptr;
     uint32_t lo = 0, hi = 0;
     uint64_t generation = 0;
+    uint8_t kind = 0;  // port 863: 0 the process's generation, 1 the heap's, 2 a chunk's (counters of their own)
   };
   static ReadableMemo kept[64];
+  static const bool chunks_on = REXCVAR_GET(renut_readable_memo_chunks);
   const uint32_t lo = uint32_t(address), hi = uint32_t(address + len - 1);
   const bool memo_on = memo && sasrt::gpu_round::On(sasrt::gpu_round::kRt2ReadableMemo);
-  const uint64_t generation = rex::memory::g_page_access_generation.load(std::memory_order_acquire);
+  uint64_t generation;
+  uint8_t kind = 0;
+  if (chunks_on) {
+    uint32_t chunk = rex::memory::kAccessGenNone;
+    generation = heap->access_generation_for(lo, hi, &chunk);
+    kind = chunk == rex::memory::kAccessGenNone ? 1 : 2;
+  } else {
+    generation = rex::memory::g_page_access_generation.load(std::memory_order_acquire);
+  }
   ReadableMemo &m = kept[(lo >> 16) & 63u];
-  if (memo_on && m.heap == heap && m.generation == generation && m.lo <= lo && hi <= m.hi) {
+  if (memo_on && m.heap == heap && m.kind == kind && m.generation == generation && m.lo <= lo && hi <= m.hi) {
     sasrt::gpu_round::Count(sasrt::gpu_round::kRt2ReadableMemo);
     return true;
   }
   const bool readable = uint32_t(heap->QueryRangeAccess(lo, hi)) & uint32_t(rex::memory::PageAccess::kReadOnly);
   if (memo_on && readable) {
     sasrt::gpu_round::Count(sasrt::gpu_round::kRt2ReadableMemo, 1, 1);  // queried (the 10 s line's /n)
-    if (m.heap == heap && m.generation == generation && lo <= uint64_t(m.hi) + 1 && uint64_t(hi) + 1 >= m.lo) {
+    if (m.heap == heap && m.kind == kind && m.generation == generation && lo <= uint64_t(m.hi) + 1 &&
+        uint64_t(hi) + 1 >= m.lo) {
       m.lo = std::min(m.lo, lo);
       m.hi = std::max(m.hi, hi);
     } else {
-      m = {heap, lo, hi, generation};
+      m = {heap, lo, hi, generation, kind};
     }
   }
   return readable;
@@ -18537,7 +18597,10 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
   if (shaders_changed && !pk) {
     if (DrawSummaryOf(*vs).exports || (device_ps && DrawSummaryOf(*device_ps).exports))
       return FastMiss(kFastExports);
-    if ((device_ps && DrawSummaryOf(*device_ps).composite) || DrawSummaryOf(*vs).skin_once)
+    // (the user, 2026-12-18: a composite's earlier shader and a final copy too: DrawStateLocked's hooks must see them)
+    if ((device_ps && (DrawSummaryOf(*device_ps).composite || DrawSummaryOf(*device_ps).composite_earlier ||
+                       DrawSummaryOf(*device_ps).ui_follow)) ||
+        DrawSummaryOf(*vs).skin_once)
       return FastMiss(kFastSpecial);
     // renut-ultimate (2026-11-16, port 145; banjo_renut_fetch_filters, off by default): shaders whose fetches give
     // their own texture filters stay DrawStateLocked's, which applies them (FillTextures' filters).
@@ -18713,6 +18776,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
       ShadowCensusNote(targets, call);
   }
   // Round 4: the shaders' masks read only when the shaders or the depth-only answer changed.
+  g_draw_cube_mask = DrawCubeMask(vs->entry, ps ? ps->entry : nullptr);  // port 823 (tekken6-nx)
   // banjo-nx (2026-10-28, host packets): the packet's mask when its depth-only answer is this one (the same entries).
   const u32 texture_mask =
       !(entries_changed || depth_only != f.depth_only) ? f.draw_texture_mask
@@ -20518,7 +20582,9 @@ void StoreFastStateLocked(const DrawCall &call, ShaderRecord *vs, ShaderRecord *
   f.declaration_from_va = declaration_from_va;
   {
     bool fast = !DrawSummaryOf(*vs).exports && !(device_ps && DrawSummaryOf(*device_ps).exports) &&
-                !(device_ps && DrawSummaryOf(*device_ps).composite) && !IsSkinOnceVs(vs->hash) &&
+                !(device_ps && (DrawSummaryOf(*device_ps).composite || DrawSummaryOf(*device_ps).composite_earlier ||
+                                DrawSummaryOf(*device_ps).ui_follow)) &&  // (the user, 2026-12-18)
+                !IsSkinOnceVs(vs->hash) &&
                 // Port 458 (the cache-key audit, gap 3): as FastDrawLocked's test at a shader change (port 145).
                 !(FetchFiltersOn() && (!vs->fetch_filters.Empty() || (device_ps && !device_ps->fetch_filters.Empty())));
     if (fast && device_ps) {
@@ -24288,6 +24354,16 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
       g_targets_reuse.targets = targets;
     }
   }
+  // The user (2026-12-18, Katamari; banjo_renut_ui_follow_ps): after the frame's redirect, a final copy into another target of
+  // the composite target's size takes a UI target of its own (FollowUiLocked), so the frame reaches the front buffer at the
+  // display's resolution; the targets are gathered again (the lookup answers the new UI target now).
+  // (FollowUiLocked checks the redirect itself, and logs its first refusals with the reason)
+  if (ps && DrawSummaryOf(*ps).ui_follow && targets.color_count >= 1 && FollowUiLocked(targets.colors[0])) {
+    Targets made;
+    if (GatherTargets(device, made))
+      targets = made;
+    g_targets_reuse.seq = 0;  // (the reused ones were the internal resolution's)
+  }
   // banjo-nx (2026-10-21, internal resolution): after the composite the HUD draws into the UI target (the display's
   // resolution) with the scene's depth target still bound, at the internal resolution: smaller. A deko3d framebuffer is
   // as large as its smallest attachment, so it is left out when the draw neither tests nor writes depth or stencil
@@ -24418,6 +24494,7 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   }
   const u32 texture_mask =
       (vs->entry ? vs->entry->textureFetchMask : 0) | (ps && ps->entry ? ps->entry->textureFetchMask : 0);
+  g_draw_cube_mask = DrawCubeMask(vs->entry, ps ? ps->entry : nullptr);  // port 823 (tekken6-nx)
   g_fetch_3d_mask = Fetch3DMaskOf(vs, ps);  // kameo-nx (2026-11-03)
   DmcFullscreenTakeLocked(device, targets, ps, call, u32(device.dev().m_ValuesPacket.ColorMask));  // dmc_devil-nx
   // ssasr-nx (2026-11-28, ssasr_handover_pingpong): a draw into a target holding a resolve, or whose outside-the-rect
@@ -25501,7 +25578,22 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // banjo-nx (2026-10-23, batch 6): the record's answer (DrawSummaryOf), not the list's scan at every draw.
   // sasrt-nx (2026-11-08, port 52): a composite with more targets too (Sonic Transformed's 2414CA963766CE4E writes two):
   // SMAA and the HUD scale on its first.
-  if (ps && targets.color_count >= 1 && !export_count && DrawSummaryOf(*ps).composite) {
+  // Port 821 (tekken6-nx, 2026-12-06): and only into a target as wide as the front one (banjo_renut_composite_min_width).
+  // The user (2026-12-18, Katamari; banjo_renut_composite_after_ps): an earlier shader's draw noted for the frame, and a
+  // composite with a pair counts only after its earlier shader's draw in the same frame.
+  if (ps && DrawSummaryOf(*ps).composite_earlier)
+    NoteCompositeEarlierLocked(ps->hash);
+  // (the draw log's frames: the composite hook's decision for a composite or earlier shader, with the target's scale)
+  if (ps && (DrawSummaryOf(*ps).composite || DrawSummaryOf(*ps).composite_earlier) && DrawLogFrameLocked(TextureFrameLocked())) {
+    const HostSurface *t0 = targets.color_count ? targets.colors[0] : nullptr;
+    RGPU_INFO("[drawlog] composite? ps {:016X} target {:08X} {}x{} scale {:.3g} (UI {:.3g}) samples {}: composite {} earlier {} "
+              "after-ok {} min-width-ok {} exports {}", ps->hash, t0 ? t0->guest_va : 0u, t0 ? t0->width : 0u, t0 ? t0->height : 0u,
+              t0 ? t0->scale.Factor() : 0.0, UiScale().Factor(), t0 ? int(t0->samples) : 0, DrawSummaryOf(*ps).composite,
+              DrawSummaryOf(*ps).composite_earlier, CompositeAfterOkLocked(ps->hash), t0 ? CompositeTarget(t0) : false,
+              export_count);
+  }
+  if (ps && targets.color_count >= 1 && !export_count && DrawSummaryOf(*ps).composite &&
+      CompositeTarget(targets.colors[0]) && CompositeAfterOkLocked(ps->hash)) {
     // sasrt-nx (2026-11-08, sasrt_gpu_handover_with_smaa): a texture still sharing the target's image gets its resolve
     // drawn before SMAA writes the image (the composite draw settled them already; this keeps SMAA safe on its own).
     // pgr4-nx (2026-12-11): FXAA where the console mode's anti-aliasing is FXAA (renut_aa_*: render/fxaa.cpp), as SMAA.
@@ -25543,7 +25635,10 @@ bool DrawStateLockedInner(const u8 *device_state, const DrawCall &call, const Re
   // too (the only draws not pushed when pushing is on).
   const bool point_ring = !pushed && call.primitive == kPointList && s.point_sprite_gs && IsDeko3DSw() &&
                           banjo::renut_gpu::PushConstantsOn() && PointFastStateOn();
-  const bool fast_usable = (pushed || point_ring) && persistent_sc && !(ps && DrawSummaryOf(*ps).composite);
+  // (the user, 2026-12-18: and a composite's earlier shader and a final copy, whose draws the hooks above must see)
+  const bool fast_usable = (pushed || point_ring) && persistent_sc &&
+                           !(ps && (DrawSummaryOf(*ps).composite || DrawSummaryOf(*ps).composite_earlier ||
+                                    DrawSummaryOf(*ps).ui_follow));
   StoreFastStateLocked(call, vs, store_device_ps, store_depth_only, declaration, shader_strides, declaration_va != 0,
                        targets, viewport, key, pipeline, texture_mask, nullptr, sc.alpha_test_func,
                        geometry.per_instance, fast_usable);
@@ -28322,7 +28417,9 @@ void Pgr3DumpCommands() {
   if (done || std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < at)
     return;
   done = true;
-  plume::Deko3DDrawCensus(8, "sdmc:/switch/pgr3-nx/logs/draws.csv");
+  // port 794: beside the NRO (pgr3-nx wrote its own folder's path)
+  static const std::string path = (rex::filesystem::GetExecutableFolder() / "logs" / "draws.csv").string();
+  plume::Deko3DDrawCensus(8, path.c_str());
 #endif
 }
 void Pgr3PostReport() {

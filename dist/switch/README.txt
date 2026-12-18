@@ -10,8 +10,8 @@ Credits: reNut's renderer by masterspike52 (its author permits its reuse in thes
 whose fixes it carries (docs/ultimate-fixes.md), renut-nx, sa2-nx (input, CPU items), NetherSX2_nx by NaGaa95 (the
 four-core layout, MIT), battd_nx (the GPU arena), bejeweled3-nx and the zuma ports (the hot-function method), rr6-nx
 (Renut at an XDK this old), hexic2-nx (the WMA title-playlist player), kameo-nx, blur-nx, rr6-nx and culdcept-nx (the
-Bink movies as H.265, the NVDEC decoder), Gears-NX (real occlusion queries, the base's port 395). GPL-3.0 where the
-sources are.
+Bink movies as H.265, the NVDEC decoder), Gears-NX (real occlusion queries, the base's port 395), MAKO Scaler by
+Eugenio Segala and contributors (the MAKO upscale filter, GPL-3.0-or-later). GPL-3.0 where the sources are.
 
 SD card layout
 --------------

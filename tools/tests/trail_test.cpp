@@ -7,6 +7,10 @@
 // 9: no more lines than `lines` are on their way. 10: FanRows: places in one line count once, too many lines or too far away are refused; an entry
 // of a fan nobody gave is passed over.
 // Port 790: 11: without fans a shorter loop asks (its table fetched early): the same lines in the same order as the general one, over rounds that change.
+// Port 801: 13: the short write's wrap (store, advance by 4, bit 19 cleared) on a ring on a megabyte walks the same places as the old one's
+// (low 19 bits of the next place) and never leaves the ring.
+// Port 792: 12: the judge's phases (each pair has one of each, the order turns), its median, and its verdicts; and the follower without asks keeps
+// the same place as with them.
 //
 //   clang++ -std=c++23 -O2 -Isdk/include tools/tests/trail_test.cpp -o trail_test && ./trail_test
 #include <rex/trail.h>
@@ -250,6 +254,76 @@ int main() {
     }
     std::printf("  11: %zu lines asked for, %d looks that differ from the general loop's\n", asked, differ);
     if (differ || asked < 50000) ++failures;
+  }
+  {  // 12: the judge (port 792)
+    int bad = 0;
+    for (uint32_t p = 0; p < 64; p += 2) bad += Judge::Asking(p) == Judge::Asking(p + 1);  // one of each in a pair
+    bad += !(Judge::Asking(0) && !Judge::Asking(1) && !Judge::Asking(2) && Judge::Asking(3) && Judge::Asking(4));
+    const float odd[] = {1.05f, 0.90f, 0.97f}, even[] = {0.80f, 1.20f, 0.95f, 0.99f}, one[] = {0.9f};
+    bad += Judge::Median(odd, 3) != 0.97f;
+    bad += std::abs(Judge::Median(even, 4) - 0.97f) > 1e-6f;
+    bad += Judge::Median(one, 0) != 1.0f;
+    bad += Judge::Keep(odd, 3, 2, 0.01) != 1;   // 0.97: 3 % less, 1 % wanted
+    bad += Judge::Keep(odd, 3, 2, 0.05) != 0;   // 5 % wanted
+    bad += Judge::Keep(odd, 3, 4, 0.01) != -1;  // too few pairs
+    bad += Judge::Keep(odd, 0, 0, 0.01) != -1;  // none at all
+    const float pgr3[] = {1.025f, 1.02f, 1.03f, 0.99f, 1.024f, 1.021f}, katamari[] = {0.92f, 0.91f, 0.95f, 1.01f, 0.90f, 0.93f};
+    bad += Judge::Keep(pgr3, 6, 3, 0.01) != 0;
+    bad += Judge::Keep(katamari, 6, 3, 0.01) != 1;
+    float many[80];
+    for (int i = 0; i < 80; ++i) many[i] = i < 64 ? 0.9f : 2.0f;  // only the first 64 count
+    bad += Judge::Median(many, 80) != 0.9f;
+    // Judge::Worth (2026-12-16): Beautiful Katamari's main thread (a fifth of a core, 6.9 % saved) is worth more than a pool thread as busy
+    // and never judged, and that more than one judged at 1 %; the followed third; the clamps; no prior: share alone
+    const double main_t = Judge::Worth(0.20, 0.069f, false, 0.03), pool_new = Judge::Worth(0.22, -1.0f, false, 0.03),
+                 pool_1 = Judge::Worth(0.25, 0.01f, true, 0.03);
+    bad += !(main_t > pool_new && pool_new > pool_1);
+    bad += std::abs(Judge::Worth(0.2, -1.0f, true, 0.03) - 0.2 * 1.33) > 1e-12;
+    bad += std::abs(Judge::Worth(0.2, 0.0f, false, 0.03) - 0.02) > 1e-12;   // nothing saved: a tenth
+    bad += std::abs(Judge::Worth(0.2, 0.5f, false, 0.03) - 0.8) > 1e-12;    // at most four times
+    bad += std::abs(Judge::Worth(0.2, 0.05f, false, 0.0) - 0.2) > 1e-12;     // no prior: the share
+    // without the asks the follower keeps the same place: the next asking look asks for the same lines as one that asked throughout
+    std::vector<uint32_t> ring(kSize);
+    auto a = std::make_unique<Follower>(), b = std::make_unique<Follower>();
+    a->Start(ring.data()), b->Start(ring.data());
+    std::mt19937 rng(12);
+    std::vector<uint32_t> round(30000), la, lb;
+    for (uint32_t& l : round) l = rng() % 50000;
+    uint32_t w = 0;
+    int differ = 0;
+    for (int r = 0; r < 10; ++r) {
+      for (size_t k = 0; k < round.size(); ++k) {
+        ring[w++ & kMask] = round[k];
+        if (k % 300) continue;
+        const bool quiet = r >= 3 && r < 6;  // b: three rounds without asks
+        bool left_a = false, left_b = false;
+        do {
+          la.clear(), lb.clear();
+          a->Step(w & kMask, 1024, 256, [&](uint32_t l) { la.push_back(l); }, &left_a);
+          if (quiet) b->Step(w & kMask, 1024, 256, [](uint32_t) {}, &left_b);
+          else b->Step(w & kMask, 1024, 256, [&](uint32_t l) { lb.push_back(l); }, &left_b);
+          if (!quiet && r >= 6 && la != lb) ++differ;
+        } while (left_a || left_b);
+      }
+    }
+    std::printf("  12: the judge's phases, medians and verdicts: %d wrong; after rounds without asks, %d looks that differ\n", bad, differ);
+    if (bad || differ) ++failures;
+  }
+  {
+    // 13: three rings at megabyte places, each walked three times round from its start, and from a place in its middle
+    int bad = 0;
+    for (const uint64_t ring : {uint64_t(0x80000000ull), uint64_t(0x7f12300000ull), uint64_t(0x100000ull)}) {
+      for (const uint64_t from : {ring, ring + 4 * 77777}) {
+        uint64_t p = from, q = from;
+        for (uint32_t k = 0; k < 3 * kSize; ++k) {
+          p = (p + 4) & ~(uint64_t(1) << 19);                          // the short write: str [p], #4 then and
+          q = (q & ~uint64_t(0x7FFFF)) | ((q + 4) & uint64_t(0x7FFFF));  // the old one: add then bfi #0, #19
+          if (p != q || p < ring || p >= ring + 4ull * kSize) ++bad;
+        }
+      }
+    }
+    std::printf("  13: the short write's wrap on rings on a megabyte: %d places wrong\n", bad);
+    if (bad) ++failures;
   }
   std::printf("trail_test: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
   return failures != 0;

@@ -24,6 +24,8 @@
 // edges", "SMAA weights", "SMAA blend"). The same pixels each time: banjo_renut_diag_smaa_compare_s also runs SMAA itself
 // in its frames (its own edge detection, the full-screen weights and blending) and counts the pixels where they differ.
 #include "renut_engine/gpu/render/smaa.h"
+#include "renut_engine/gpu/render/composite_rule.h"  // port 821
+#include "renut_engine/gpu/render/composite_after_rule.h"  // the user (2026-12-18, Katamari)
 
 #include <bit>
 #include <chrono>
@@ -255,7 +257,9 @@ bool MakeShaders(VideoState &s) {
   const bool verify = REXCVAR_GET(sasrt_gpu_smaa_quad_verify), quad = REXCVAR_GET(sasrt_gpu_smaa_quad_edges);
   if (verify)
     m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_quad_verify_ps), "smaa_edge_quad_verify_ps");
-  else if (quad && REXCVAR_GET(pgr3_gpu_smaa_quad_rows))
+  // Port 794: the rows' step is a dFdy, which deko3d gets right only with uam patch 17 (renut_deko3d_uam_dfdy_exact; on other back
+  // ends the second word is never read).
+  else if (quad && REXCVAR_GET(pgr3_gpu_smaa_quad_rows) && ::banjo::renut_gpu::Deko3DUamFlags2() == 0)
     m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_quad_rows_ps), "smaa_edge_quad_rows_ps");
   if (!verify && quad && !m.edge_ps)
     m.edge_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(smaa_edge_quad_ps), "smaa_edge_quad_ps");
@@ -674,6 +678,68 @@ bool CompositePs(uint64_t ps_hash) {
     if (h == ps_hash)
       return true;
   return false;
+}
+
+// The user (2026-12-18, Katamari): banjo_renut_composite_after_ps's pairs and the frame each earlier shader last drew in.
+namespace {
+struct CompositeAfter {
+  std::vector<banjo::renut_gpu::CompositeAfterPair> pairs;
+  std::vector<uint64_t> seen;
+};
+CompositeAfter &CompositeAfterState() {
+  static CompositeAfter c = [] {
+    CompositeAfter x;
+    size_t bad = 0;
+    x.pairs = banjo::renut_gpu::ParseCompositeAfterPairs(banjo::renut_gpu::CompositeAfterPsList(), &bad);
+    x.seen.assign(x.pairs.size(), 0);
+    if (bad)
+      RGPU_WARN("[smaa] banjo_renut_composite_after_ps: {} item(s) are not COMPOSITE:EARLIER hex hashes: left out", bad);
+    if (!x.pairs.empty())
+      RGPU_INFO("[smaa] banjo_renut_composite_after_ps: {} composite(s) count only after their earlier shader", x.pairs.size());
+    return x;
+  }();
+  return c;
+}
+}  // namespace
+
+bool CompositeEarlierPs(uint64_t ps_hash) {
+  for (const auto &p : CompositeAfterState().pairs)
+    if (p.earlier == ps_hash)
+      return true;
+  return false;
+}
+
+void NoteCompositeEarlierLocked(uint64_t ps_hash) {
+  CompositeAfter &c = CompositeAfterState();
+  for (size_t i = 0; i < c.pairs.size(); ++i)
+    if (c.pairs[i].earlier == ps_hash)
+      c.seen[i] = TextureFrameLocked();
+}
+
+bool CompositeAfterOkLocked(uint64_t ps_hash) {
+  const CompositeAfter &c = CompositeAfterState();
+  return c.pairs.empty() || banjo::renut_gpu::CompositeAfterOk(c.pairs, c.seen.data(), ps_hash, TextureFrameLocked());
+}
+
+bool UiFollowPs(uint64_t ps_hash) {
+  static const std::vector<uint64_t> list = [] {
+    size_t bad = 0;
+    std::vector<uint64_t> v = banjo::renut_gpu::ParseHashList(banjo::renut_gpu::UiFollowPsList(), &bad);
+    if (bad)
+      RGPU_WARN("[renut] banjo_renut_ui_follow_ps: {} item(s) are not hex hashes: left out", bad);
+    if (!v.empty())
+      RGPU_INFO("[renut] banjo_renut_ui_follow_ps: {} final copy shader(s)", v.size());
+    return v;
+  }();
+  for (const uint64_t h : list)
+    if (h == ps_hash)
+      return true;
+  return false;
+}
+
+// Port 821 (tekken6-nx): banjo_renut_composite_min_width.
+bool CompositeTarget(const HostSurface *surface) {
+  return surface && banjo::renut_gpu::CompositeWidthOk(surface->width, banjo::renut_gpu::CompositeMinWidth());
 }
 
 bool SmaaOnlyCompositePs(uint64_t ps_hash) {

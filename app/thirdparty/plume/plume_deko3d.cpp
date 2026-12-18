@@ -2817,6 +2817,7 @@ namespace plume {
         logf("uam thread: starting (heap %" PRIu64 " MB free, process %" PRIu64 " MB unused)", heapFree >> 20, processFree >> 20);
         const uint64_t i0 = armTicksToNs(armGetSystemTick());
         uam::setBanjoFlags(g_deko3dOptions.uamFlags);  // banjo-nx (2026-10-18)
+        uam::setBanjoFlags2(g_deko3dOptions.uamFlags2);  // port 794
         // banjo-nx (2026-10-18): off the render thread's core and below the game's threads (package 33's first run
         // compiled 231 variants during play: a core busy for minutes, every thread slower).
         {

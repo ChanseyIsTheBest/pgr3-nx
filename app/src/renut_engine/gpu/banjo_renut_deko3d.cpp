@@ -792,9 +792,11 @@ void LoadCache() {
   DkshCache &c = g_cache;
   // banjo-nx (2026-10-18): the code uam makes with other flags (banjo_deko3d_uam_prmt, banjo_deko3d_uam_gvn off) has a
   // cache of its own.
-  const unsigned flags = Deko3DUamFlags();
-  c.path = NextToExecutable(flags == 1471u ? std::string("deko3d_shaders.bin")
-                                          : "deko3d_shaders_f" + std::to_string(flags) + ".bin").string();
+  const unsigned flags = Deko3DUamFlags(), flags2 = Deko3DUamFlags2();  // port 794: the second word, _x<it> when not 0
+  c.path = NextToExecutable(flags == 1471u && !flags2
+                                ? std::string("deko3d_shaders.bin")
+                                : "deko3d_shaders_f" + std::to_string(flags) +
+                                      (flags2 ? "_x" + std::to_string(flags2) : std::string()) + ".bin").string();
   c.file = std::fopen(c.path.c_str(), "r+b");
   bool fresh = c.file == nullptr;
   if (c.file) {
@@ -1172,6 +1174,7 @@ void InstallShaderCache() {
   options.stripRestart = Deko3DStripRestartOn();
   options.vsOutputs = Deko3DVsOutputsOn();
   options.uamFlags = Deko3DUamFlags();
+  options.uamFlags2 = Deko3DUamFlags2();  // port 794
   options.logMisses = REXCVAR_GET(banjo_deko3d_log_misses);  // banjo-nx (2026-11-20)
   options.logEveryCompile = REXCVAR_GET(s4ep2_deko3d_log_every_compile);  // S4ep2-XBLA-nx
   options.mergeBarriers = Deko3DBarrierMergeOn();  // banjo-nx (2026-10-19, GPU)

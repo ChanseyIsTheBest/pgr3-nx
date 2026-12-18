@@ -114,15 +114,33 @@ def module_folders(gen, scratch):
 LR_WRITE_SAME_ALL = os.environ.get('RENUT_LR_WRITE_SAME_ALL', '1') != '0'  # game-code idea 93
 
 
+# 2026-12-16 (the codegen predictor's speed): the steps numbered in order, and three switches for runs that start from a saved
+# tree. RENUT_POST_FROM=N: steps before #N are left out (the tree holds what they made: a copy saved by RENUT_POST_TO=N-1);
+# RENUT_POST_TO=N: the run ends after step #N; RENUT_POST_FRESH=1: the --restore steps are left out (a tree straight from
+# the generator has nothing of theirs to take back). None set: every step, as before.
+_STEP = [0]
+_POST_FROM = int(os.environ.get('RENUT_POST_FROM', '0') or 0)
+_POST_TO = int(os.environ.get('RENUT_POST_TO', '0') or 0)
+_POST_FRESH = os.environ.get('RENUT_POST_FRESH') == '1'
+
+
 def run(*args):
     # Port 683 (prototype-nx, 2026-11-27, build time): each step's time, to find the slow ones (a whole post_codegen took
     # 2311 s against the generator's 124 s there). Grep the build log for "post_codegen: step". Prints only.
+    _STEP[0] += 1
+    n = _STEP[0]
+    name = f'{os.path.basename(args[0])} {" ".join(a for a in args[1:] if a.startswith("--"))}'
+    if n < _POST_FROM or (_POST_FRESH and '--restore' in args):
+        print(f'post_codegen: step #{n} {name} left out (RENUT_POST_FROM / RENUT_POST_FRESH)', flush=True)
+        return
     start = time.monotonic()
     result = subprocess.run([sys.executable, *args], cwd=ROOT)
-    print(f'post_codegen: step {os.path.basename(args[0])} {" ".join(a for a in args[1:] if a.startswith("--"))} '
-          f'{time.monotonic() - start:.1f} s', flush=True)
+    print(f'post_codegen: step #{n} {name} {time.monotonic() - start:.1f} s', flush=True)
     if result.returncode != 0:
         sys.exit(f'post_codegen: {os.path.basename(args[0])} failed ({result.returncode})')
+    if _POST_TO and n >= _POST_TO:
+        print(f'post_codegen: stopped after step #{n} (RENUT_POST_TO)', flush=True)
+        sys.exit(0)
 
 
 def game_xex():
@@ -567,6 +585,12 @@ def main():
     run(tool('stack_vectors.py'), '--gen', gen)
     # renut-ultimate (2026-12-14, game-code idea 267): the registers' address in a register of its own on the Switch; the text's very last step.
     run(tool('fixed_ctx.py'), '--gen', gen)
+    # renut-ultimate (2026-12-17, port 906, game-code batch 8): the 27 universal codegen edits the predictor and the console kept
+    # (tools/codegen_batch8.py; main thread -1.4 %, job -1.5 %, render -2.0 % on Beautiful Katamari). The last step that touches
+    # app/generated, on the finished tree: every edit was written and tested against the text the steps above leave, so nothing runs
+    # after it (the pch gets its macros, the hot copies their sites). RENUT_CODEGEN_BATCH8=0: none; RENUT_CODEGEN_BATCH8_OFF=i310,i412:
+    # these edits off; RENUT_CODEGEN_BATCH8=i310,i412: only these. Not a scratch or module run (they return above).
+    run(tool('codegen_batch8.py'), '--gen', gen)
     config = open(os.path.join(APP, 'renut_config.toml'), encoding='utf-8').read()
     extras = [name for key, name in (('non_volatile_as_local', 'non-volatile locals'), ('non_argument_as_local', 'non-argument locals'),
                                      ('fp_mode_lookahead', 'fp mode lookahead'), ('div_inline', 'CPU rounds 1-3'))

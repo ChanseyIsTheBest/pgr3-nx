@@ -296,3 +296,6 @@ renut_edram_stencil = false
 sasrt_gpu_skip_cull_both = false
 # The queued draws' records: eight cars draw 3,000 to 4,600 times a frame (renut_capture_pool_count keeps up to 8,192 of them).
 ssasr_capture_pool_mb = 96
+# pgr3-nx 1.0.1 (2026-12-18, the base at 5adb06d02): the post chain's resolves kept in place where a full-screen pass covers them
+# (pgr3_post_handover, 1.2 ms of GPU a frame); the base has it off since port 794, as its proof knows PGR3's shader only.
+pgr3_post_handover = true

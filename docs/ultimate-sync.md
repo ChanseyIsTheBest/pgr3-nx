@@ -1,13 +1,36 @@
 # PGR3 and the ultimate base
 
-**At base commit `21f24c88d` (ports up to 791), since 2026-12-15** (the pushed form; the base's own history calls the same files `72d1b64e4`). The base is `D:\renut-ultimate\base`
+**At base commit `5adb06d02` (ports up to 907), since 2026-12-18** (before: `21f24c88d`, ports up to 791, the pushed form of `72d1b64e4`). The base is `D:\renut-ultimate\base`
 (github.com/ChanseyIsTheBest/renut-ultimate). PGR3 began at `7455b9c93` (port 460); its renderer and shader tools came
 later from `ea6c25736` (port 525). Every commit between `7455b9c93` and `72d1b64e4` is in, 124 of them, none skipped.
 
 How it was done up to `dce791124` (2026-12-14): a three-way merge of the whole tree (ancestor: the base at `7455b9c93`, with the renderer's files at
 `ea6c25736`), the base's form wherever both had changed the same thing. Then every file was compared with the base's
-(line endings aside): 23,975 are identical, 61 differ and 6 are absent, all listed here. The next sync starts from this
-commit: `git diff 21f24c88d <new>` in the base, applied to this tree.
+(line endings aside): 23,975 are identical, 61 differ and 6 are absent, all listed here. The next sync starts from
+`5adb06d02`: `git diff 5adb06d02 <new>` in the base, applied to this tree.
+
+**Ports 792 to 907 (2026-12-18, the user: "Sync up with the base and prepare instrumented builds for both PGR3 and PGR4 and make a final
+build for both bumped up by 0.0.1 with PGO+LTO when rr6 session tells you"):** the same three-way merge, from `72d1b64e4` to `5adb06d02`
+(79 commits; out/sync1218/sync_1218.py in the merge tree): 82 files taken, 18 merged, 123 new, 13 merged by hand. What PGR3 keeps of its own:
+- Ports 794-795 are PGR3's GPU round and profile tools in the base's form: taken, but `pgr3_post_handover` is off in the base (its proof
+  knows PGR3's post-processing shader alone): on again in `app/pgr3_switch_defaults.toml`. `vupkd3d_packed64_exact` is on by default
+  in the base now. The motion blur (`pgr3_motion_blur`, constant 1420, A/B 447), `negabs` in the default pass list, the A/B targets
+  432-477 and the natives stay PGR3's.
+- Left out: Katamari's SDK natives ported from PGR4 (`katamari_sdk_*_natives.h`, `RENUT_KATAMARI_SDK_NATIVES`), its hot roots at -O2
+  (`banjo_hot_opt.inc`, read only if present) and its prefetch rule groups (`prefetch_ab.txt`); `prefetch_ahead.txt` stays PGR3's.
+- Version 1.0.1 (`app/CMakeLists.txt`).
+- **A base bug fixed here (sent to the base):** port 906's `tools/codegen_batch8.py` (idea 310) writes `REX_R1(l_r1.u32)` into the copies
+  but defined `REX_R1` only in the pch's Switch branch: every PC build of a regenerated tree failed (280 errors). It now also puts
+  `#define REX_R1(x) ((u32)(x))` in the PC's branch (the same address; the Switch's code unchanged).
+- **A second base bug, a wrong result (sent to the base):** port 906's idea 359 (the vec3 load) rewrote two interleaved lvlx / lvrx / vor
+  sequences into nested scopes with the same names, so the outer load read the inner one's address. The guarded PC run found it:
+  `sub_821F1FB0`'s copy wrote another float (0xC2... for 0x44...), three passes in a row. 10 of PGR3's copies had such nests: the
+  rewrite is undone in them (out/pgo_tools/vec3_unnest.py of pgr4-nx), and `codegen_batch8.py` now leaves a load whose stretch
+  overlaps a rewritten one as it was.
+- **Shaders made again** with the synced XenosRecomp, GLSL passes and uam (the fast PC: `tools/switch_shaders.ps1`, then the variant
+  cache from the card's recorded pipelines: 1,698 variants, 8.6 MB, none failed). The cache tag is still `uam110-sw8-bnx7`. That first run's XenosRecomp had no SPIR-V (its DXC DLLs were not beside it): its GLSL was 12-03's; made again, see pgr3-notes.md, "A stale shader build".
+
+**Ports 945 to 948 only (2026-12-18, the user: "put in the MAKO and uam commits for in PGR3 and PGR4 don't bother with retraining"):** `48d26006f` and `667b7a7c6` through `tools/ult_port_sync.py` (20 files clean, none in conflict, the Katamari defaults skipped), not the ports between 907 and 945: MAKO Scaler as `banjo_renut_upscale_filter` 6 (its fast and FP16 forms, the game menu's Upscaling row; the default stays 0) and uam patch 19 (packed halves from TEXS / TLDS). Patch 19 leaves PGR3's cache byte-identical (1,669 variants of the player's recorded pipelines, `UAM_BANJO_FLAGS2=4` against the default). MAKO's notice (GPL-3.0-or-later) in THIRD_PARTY_NOTICES.md.
 
 **Ports 774 to 787 (2026-12-15):** the same three-way merge, file by file, from `dce791124`: 39 files copied, 22 new, 16 merged by hand. Ports
 780 to 785 are PGR3's own render-thread work, taken by the base with fixes: the base's form of it is the one here now. What PGR3 needed on top:

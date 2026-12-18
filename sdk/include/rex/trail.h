@@ -209,6 +209,45 @@ class Follower {
   }
 };
 
+// Port 792 (pgr3-nx's timing, 2026-12-15): the helper judges its own asks. PGR3 learnt its main thread's order 100 % and still took 2.4 %
+// more CPU a frame with the asks than without; Beautiful Katamari's took 7 to 9 % less. So for some seconds every few minutes the helper asks
+// in every other phase (half a second) and not in the others, and follows the same either way. For each thread it follows, a pair of phases
+// gives a ratio: the thread's CPU time a visit with the asks over the same without. Where the median ratio is not lower than 1 - gain, the
+// thread writes no trail until the next look (sdk/src/core/trail.cpp).
+struct Judge {
+  static constexpr uint32_t kMostPairs = 64;
+  // The asks are on in the first half of even pairs and in the second half of odd ones: a drift over the look counts on both sides.
+  static constexpr bool Asking(uint32_t phase) { return ((phase & 1) == 0) != ((phase >> 1 & 1) != 0); }
+  static float Median(const float* ratios, uint32_t n) {
+    float s[kMostPairs];
+    n = n < kMostPairs ? n : kMostPairs;
+    for (uint32_t i = 0; i < n; ++i) {  // (a few dozen: an insertion sort)
+      uint32_t j = i;
+      for (; j > 0 && s[j - 1] > ratios[i]; --j) s[j] = s[j - 1];
+      s[j] = ratios[i];
+    }
+    return !n ? 1.0f : n & 1 ? s[n / 2] : 0.5f * (s[n / 2 - 1] + s[n / 2]);
+  }
+  // 1: keep asking, 0: stop, -1: fewer than `need` pairs, nothing to say.
+  static int Keep(const float* ratios, uint32_t n, uint32_t need, double gain) {
+    if (n < need || !n) return -1;
+    return Median(ratios, n) <= 1.0 - gain ? 1 : 0;
+  }
+  // 2026-12-16 (universal, the choice of threads): what following a thread is worth, its share of a core times what the asks saved it a
+  // visit at its last verdict (paid: 1 - the median ratio; below 0: never judged, taken as `prior`), relative to `prior` and kept within
+  // 0.1-4 of it; a followed thread counts a third more (it has to be beaten by a third). Beautiful Katamari: the job pool's threads, about
+  // as busy as the main thread, took 1 % less CPU a visit with the asks, the main thread 6.5-7 %; by share alone the pool pushed the main
+  // thread out of a judge's whole look in two runs of four.
+  static double Worth(double share, float paid, bool followed, double prior) {
+    double f = 1.0;
+    if (paid >= 0.0f && prior > 0.0) {
+      f = double(paid) / prior;
+      f = f < 0.1 ? 0.1 : f > 4.0 ? 4.0 : f;
+    }
+    return share * f * (followed ? 1.33 : 1.0);
+  }
+};
+
 // The runtime's side (sdk/src/core/trail.cpp). A game thread starts (its context, its name) and ends; the first that memory_trail_threads
 // names starts the helper. Nothing on a PC.
 void ThreadStarts(PPCContext* ctx, const char* name, const uint8_t* base);

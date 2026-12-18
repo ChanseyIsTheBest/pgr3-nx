@@ -152,7 +152,14 @@ extern "C" [[noreturn]] void RexValueGuessWrong(uint32_t slot, uint32_t used, ui
 #include "cpu/banjo_enhancements.h"
 #include "me/me_verify.h"
 
+#if defined(RENUT_HOT_NATIVES_O3)  // (2026-12-16) the hand-written natives at -O3 whatever the hot units' options (CMake RENUT_HOT_NATIVES_O3)
+#pragma GCC push_options
+#pragma GCC optimize("O3", "tree-pre")
+#endif
 #include "cpu/hot/banjo_hand_natives.h"  // the hand-written natives the copies ask first (hot/hand.txt)
+#if defined(RENUT_HOT_NATIVES_O3)
+#pragma GCC pop_options
+#endif
 #include "cpu/hot/banjo_merged_loads.h"  // port 438: the merged vector loads' helpers (and their PC check)
 // Game-code idea 4 (2026-12-09): the hand-picked copies mark their store cards per run of stores to a page, as the
 // bulk shards do (cpu/banjo_hot_card_runs.h; CMake RENUT_HAND_CARD_RUNS, on with SASRT_HOT_CARD_RUNS). They are
@@ -424,6 +431,29 @@ void Checked(bool same, uint32_t e1) {
 }
 }  // namespace banjo::hot::merged_loads
 #endif
+
+// Port of the SDK library natives of Project Gotham Racing 4 (tools/port_natives.py; cpu/hot/sdk/katamari_sdk_natives.h): their
+// group switch, a bit a group, set = off: 1 C runtime, 2 maths, 4 printf, 8 XAudio sample loops, 16 XAudio glue, 32 Direct3D-side.
+// The word is read at the first call of any of them (banjo_cpu_enhancements off turns them all off, as the other natives). The
+// whole set is also a build switch: CMake RENUT_KATAMARI_SDK_NATIVES.
+REXCVAR_DEFINE_INT32(katamari_sdk_natives_off, 0, "Katamari/Enhancements",
+                     "The XDK library natives ported from Project Gotham Racing 4 (C runtime, XAudio, XAudio2 / XMA, Direct3D's "
+                     "XGraphics: the functions that are the same instructions in this game), switched off a group a bit: 1 C "
+                     "runtime, 2 maths, 4 printf and parsing, 8 XAudio sample loops, 16 XAudio glue, 32 Direct3D-side (63: all). "
+                     "Checked by the guards of the hooks that contain them")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+namespace banjo::renut_gpu {
+int g_katamari_sdk_off = -1;  // -1: not read yet
+int KatamariSdkInit() {
+  int word = int(REXCVAR_GET(katamari_sdk_natives_off)) & 63;
+  if (!banjo::EnhancementActive(banjo::EnhancementGroup::kCpu, true)) word = 63;
+  if (g_katamari_sdk_off < 0) {
+    g_katamari_sdk_off = word;
+    REXLOG_INFO("[hot] SDK library natives ported from PGR4 (katamari_sdk_natives_off): groups off {:#x}", word);
+  }
+  return g_katamari_sdk_off;
+}
+}  // namespace banjo::renut_gpu
 
 namespace banjo::hand {
 
